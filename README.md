@@ -2,7 +2,6 @@
 
 A modern, feature-rich weather forecast web application built with **vanilla JavaScript, HTML, and CSS**. Weather Wise provides real-time weather information with an intuitive user interface, secure authentication, interactive weather maps, and multi-language support.
 
-![Weather Wise](https://img.shields.io/badge/Version-1.0.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ES6+-yellow)
 ![Responsive](https://img.shields.io/badge/Responsive-Mobile%20Ready-brightgreen)
