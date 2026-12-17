@@ -1,14 +1,12 @@
 // app.js - Main Application Logic for WeatherWise
 
-// API Configuration
-const API_KEY = window.WEATHERWISE_CONFIG?.openWeatherApiKey;
-const OPENAI_API_KEY = window.WEATHERWISE_CONFIG?.openAiApiKey;
-const BASE_URL = 'https://api.openweathermap.org/data/2.5';
-const GEO_URL = 'https://api.openweathermap.org/geo/1.0';
-const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
-
-if (!API_KEY) {
-    throw new Error('Missing OpenWeatherMap API key. Copy config.example.js to config.js and add your key.');
+// Every weather-related request (current weather, forecast, geocoding, chatbot)
+// goes through WeatherApiClient (apiClient.js), which applies AbortController
+// timeouts, response.ok checks, safe HTTP error mapping, payload validation and
+// localized user-facing messages. No API keys live in browser code.
+const apiClient = window.WeatherApiClient;
+if (!apiClient) {
+    throw new Error('Weather API client failed to load. Check that apiClient.js is included before app.js.');
 }
 
 // Global State
@@ -19,6 +17,7 @@ let currentLang = 'en';
 let currentTheme = 'light';
 let weatherData = null;
 let forecastData = null;
+let lastWeatherUpdate = null;
 let currentMonth = new Date().getMonth();
 let currentYear = new Date().getFullYear();
 let voiceMode = false;
@@ -39,6 +38,7 @@ const elements = {
     languageSelect: document.getElementById('languageSelect'),
     themeToggle: document.getElementById('themeToggle'),
     loadingOverlay: document.getElementById('loadingOverlay'),
+    dataStatusBanner: document.getElementById('dataStatusBanner'),
     toastContainer: document.getElementById('toastContainer'),
     suggestionsContainer: document.getElementById('suggestionsContainer'),
     suggestionsList: document.getElementById('suggestionsList'),
@@ -74,12 +74,10 @@ const elements = {
     
     // AI Prediction
     extendedForecast: document.getElementById('extendedForecast'),
+    forecastConfidence: document.getElementById('forecastConfidence'),
     weatherTrends: document.getElementById('weatherTrends'),
     weatherAlerts: document.getElementById('weatherAlerts'),
     aiRecommendations: document.getElementById('aiRecommendations'),
-    
-    // Weather Map
-    weatherMap: document.getElementById('weatherMap'),
     
     // Chatbot
     chatbotToggle: document.getElementById('chatbotToggle'),
@@ -358,11 +356,6 @@ function setupEventListeners() {
     elements.prevMonth.addEventListener('click', () => navigateMonth(-1));
     elements.nextMonth.addEventListener('click', () => navigateMonth(1));
     
-    // Map Tabs
-    document.querySelectorAll('.map-tab').forEach(tab => {
-        tab.addEventListener('click', () => handleMapTabClick(tab));
-    });
-    
     // Chatbot
     elements.chatbotToggle.addEventListener('click', toggleChatbot);
     elements.closeChatbot.addEventListener('click', closeChatbot);
@@ -384,6 +377,18 @@ function setupEventListeners() {
     
     // Voice Overlay
     elements.closeVoice.addEventListener('click', closeVoiceOverlay);
+
+    // Connectivity: surface offline state and auto-refresh when back online.
+    window.addEventListener('offline', () => {
+        renderDataStatus({ code: 'OFFLINE' });
+        showToast(apiClient.getLocalizedMessage('OFFLINE', currentLang), 'error');
+    });
+    window.addEventListener('online', () => {
+        showToast(apiClient.getLocalizedMessage('RECONNECTED', currentLang), 'success');
+        if (currentLat != null && currentLon != null) {
+            fetchWeatherData(currentLat, currentLon);
+        }
+    });
 }
 
 // ==========================================
@@ -425,79 +430,96 @@ function normalizeSearchQuery(query) {
 }
 
 async function searchCity(cityName) {
+    // Normalize the search query
+    const normalizedQuery = normalizeSearchQuery(cityName);
+
     try {
-        // Normalize the search query
-        const normalizedQuery = normalizeSearchQuery(cityName);
-        
-        const response = await fetch(
-            `${GEO_URL}/direct?q=${encodeURIComponent(normalizedQuery)}&limit=5&appid=${API_KEY}`
-        );
-        const data = await response.json();
-        
-        if (data.length === 0) {
-            // Try searching with just the city name if the full query failed
-            const cityOnly = cityName.split(',')[0].trim();
-            const retryResponse = await fetch(
-                `${GEO_URL}/direct?q=${encodeURIComponent(cityOnly)}&limit=5&appid=${API_KEY}`
-            );
-            const retryData = await retryResponse.json();
-            
-            if (retryData.length === 0) {
-                throw new Error('City not found');
-            }
-            
-            return {
-                lat: retryData[0].lat,
-                lon: retryData[0].lon,
-                name: retryData[0].name,
-                country: retryData[0].country
-            };
-        }
-        
-        return {
-            lat: data[0].lat,
-            lon: data[0].lon,
-            name: data[0].name,
-            country: data[0].country
-        };
+        return await apiClient.geocodeCity(normalizedQuery);
     } catch (error) {
+        // Retry with just the city name when a "city, country" query found nothing
+        const cityOnly = cityName.split(',')[0].trim();
+        if (error.code === 'NOT_FOUND' && cityOnly && cityOnly.toLowerCase() !== normalizedQuery.toLowerCase()) {
+            return await apiClient.geocodeCity(cityOnly);
+        }
         throw error;
     }
 }
 
 async function fetchWeatherData(lat, lon) {
     showLoading();
-    
+
     try {
         // Get OWM API language code (some languages like Tamil are not supported)
         const apiLang = typeof getOwmLangCode === 'function' ? getOwmLangCode(currentLang) : currentLang;
-        
-        // Fetch current weather
-        const currentResponse = await fetch(
-            `${BASE_URL}/weather?lat=${lat}&lon=${lon}&appid=${API_KEY}&units=metric&lang=${apiLang}`
-        );
-        weatherData = await currentResponse.json();
-        
-        // Fetch 5-day forecast (3-hour intervals)
-        const forecastResponse = await fetch(
-            `${BASE_URL}/forecast?lat=${lat}&lon=${lon}&appid=${API_KEY}&units=metric&lang=${apiLang}`
-        );
-        forecastData = await forecastResponse.json();
-        
+
+        // Both payloads are fetched and validated before any state is replaced,
+        // so a failed refresh never destroys the last valid weather data.
+        const { current, forecast } = await apiClient.getWeatherBundle(lat, lon, { lang: apiLang });
+        weatherData = current;
+        forecastData = forecast;
+        lastWeatherUpdate = new Date();
+
         // Update UI
         updateCurrentWeather();
         updateHourlyForecast();
         updateWeeklyForecast();
         updateMonthlyCalendar();
         updateAIPrediction();
-        updateWeatherMap('temp');
-        
-        hideLoading();
-        
+
+        hideDataStatus();
+        return true;
     } catch (error) {
-        console.error('Error fetching weather data:', error);
+        console.error('Weather refresh failed:', error.code || error);
+        showToast(apiClient.getErrorMessage(error, currentLang), 'error');
+        renderDataStatus(error);
+        if (!weatherData) {
+            markWeatherUnavailable();
+        }
+        return false;
+    } finally {
         hideLoading();
     }
+}
+
+// ==========================================
+// Stale / Offline Data Indicators
+// ==========================================
+
+function renderDataStatus(error) {
+    const banner = elements.dataStatusBanner;
+    if (!banner) return;
+
+    // Without previously loaded data there is nothing to mark as stale.
+    if (!weatherData) {
+        banner.hidden = true;
+        return;
+    }
+
+    const offline = error && error.code === 'OFFLINE'
+        || (typeof navigator !== 'undefined' && navigator.onLine === false);
+
+    if (offline) {
+        banner.textContent = apiClient.getLocalizedMessage('OFFLINE_DATA', currentLang);
+    } else {
+        const time = lastWeatherUpdate
+            ? lastWeatherUpdate.toLocaleTimeString(getLangCode(), { hour: '2-digit', minute: '2-digit' })
+            : '';
+        banner.textContent = apiClient.getLocalizedMessage('STALE_DATA', currentLang, { time });
+    }
+    banner.hidden = false;
+}
+
+function hideDataStatus() {
+    const banner = elements.dataStatusBanner;
+    if (banner) banner.hidden = true;
+}
+
+function markWeatherUnavailable() {
+    if (weatherData || !elements.cityName) return;
+    const displayCity = typeof getCityName === 'function' ? getCityName(currentCity, currentLang) : currentCity;
+    elements.cityName.textContent = displayCity;
+    elements.currentTemp.textContent = '--°';
+    elements.weatherDescription.textContent = '--';
 }
 
 // ==========================================
@@ -783,11 +805,10 @@ function navigateMonth(direction) {
 // ==========================================
 
 function updateAIPrediction() {
+    updateForecastConfidence();
     if (!weatherData || !forecastData) return;
     
-    const t = translations[currentLang];
-    
-    // Generate extended forecast (2 weeks)
+    // Render only provider forecast data; simulated dates are not forecasts.
     generateExtendedForecast();
     
     // Generate weather trends analysis
@@ -800,26 +821,67 @@ function updateAIPrediction() {
     generateRecommendations();
 }
 
+function updateForecastConfidence() {
+    const confidence = WeatherUtils.getForecastConfidence(weatherData, forecastData);
+    const container = elements.forecastConfidence;
+    container.replaceChildren();
+    container.dataset.confidenceLevel = confidence.level;
+
+    const label = document.createElement('strong');
+    label.className = 'forecast-confidence-label';
+    label.textContent = confidence.label;
+    container.appendChild(label);
+
+    const explanation = document.createElement('p');
+    explanation.textContent = confidence.message
+        || 'This label reflects forecast-data completeness and consistency, not a probability that the forecast will be correct. Future weather is uncertain; it does not mean the AI is certain.';
+    container.appendChild(explanation);
+
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'How confidence is assessed';
+    details.appendChild(summary);
+
+    const list = document.createElement('ul');
+    confidence.factors.forEach(factor => {
+        const item = document.createElement('li');
+        item.textContent = `${factor.label}: ${factor.passed ? 'Met. ' : 'Not met. '}${factor.detail}`;
+        list.appendChild(item);
+    });
+    details.appendChild(list);
+    container.appendChild(details);
+}
+
 function generateExtendedForecast() {
     elements.extendedForecast.innerHTML = '';
-    
-    const today = new Date();
-    
-    for (let i = 0; i < 14; i++) {
-        const date = new Date(today);
-        date.setDate(date.getDate() + i);
-        
-        const weather = generateSimulatedWeather(date);
-        
+
+    const days = WeatherUtils.parseForecastData(forecastData).slice(0, 5);
+    if (!days.length) {
+        const unavailable = document.createElement('p');
+        unavailable.textContent = 'No forecast records are available.';
+        elements.extendedForecast.appendChild(unavailable);
+        return;
+    }
+
+    days.forEach(day => {
         const dayEl = document.createElement('div');
         dayEl.className = 'extended-day';
-        dayEl.innerHTML = `
-            <div class="ext-date">${date.getDate()}/${date.getMonth() + 1}</div>
-            <img class="ext-icon" src="https://openweathermap.org/img/wn/${weather.icon}@2x.png" alt="Weather">
-            <div class="ext-temp">${weather.high}°/${weather.low}°</div>
-        `;
+        const dateEl = document.createElement('div');
+        dateEl.className = 'ext-date';
+        dateEl.textContent = day.date.toLocaleDateString(currentLang, { weekday: 'short', day: 'numeric', month: 'short' });
+
+        const iconEl = document.createElement('img');
+        iconEl.className = 'ext-icon';
+        iconEl.src = `https://openweathermap.org/img/wn/${day.icon}@2x.png`;
+        iconEl.alt = day.description || 'Forecast';
+
+        const temperatureEl = document.createElement('div');
+        temperatureEl.className = 'ext-temp';
+        temperatureEl.textContent = `${day.high}°/${day.low}°`;
+
+        dayEl.append(dateEl, iconEl, temperatureEl);
         elements.extendedForecast.appendChild(dayEl);
-    }
+    });
 }
 
 function generateWeatherTrends() {
@@ -937,34 +999,6 @@ function generateRecommendations() {
 }
 
 // ==========================================
-// Weather Map Functions
-// ==========================================
-
-function handleMapTabClick(tab) {
-    document.querySelectorAll('.map-tab').forEach(t => t.classList.remove('active'));
-    tab.classList.add('active');
-    
-    const mapType = tab.getAttribute('data-map');
-    updateWeatherMap(mapType);
-}
-
-function updateWeatherMap(type) {
-    const layerMap = {
-        'temp': 'temp_new',
-        'precipitation': 'precipitation_new',
-        'clouds': 'clouds_new',
-        'wind': 'wind_new'
-    };
-    
-    const layer = layerMap[type] || 'temp_new';
-    const zoom = 5;
-    const x = Math.floor((currentLon + 180) / 360 * Math.pow(2, zoom));
-    const y = Math.floor((1 - Math.log(Math.tan(currentLat * Math.PI / 180) + 1 / Math.cos(currentLat * Math.PI / 180)) / Math.PI) / 2 * Math.pow(2, zoom));
-    
-    elements.weatherMap.src = `https://tile.openweathermap.org/map/${layer}/${zoom}/${x}/${y}.png?appid=${API_KEY}`;
-}
-
-// ==========================================
 // Search Functions
 // ==========================================
 
@@ -973,9 +1007,10 @@ async function handleSearch() {
     if (!query) return;
     
     hideSuggestions();
-    
+
+    elements.searchBtn.disabled = true;
+    showLoading();
     try {
-        showLoading();
         const location = await searchCity(query);
         currentLat = location.lat;
         currentLon = location.lon;
@@ -991,6 +1026,12 @@ async function handleSearch() {
         
         await fetchWeatherData(currentLat, currentLon);
     } catch (error) {
+        console.error('City search failed:', error.code || error);
+        showToast(apiClient.getErrorMessage(error, currentLang), 'error');
+    } finally {
+        // The search control is always re-enabled so a failed request
+        // can never leave the UI permanently disabled.
+        elements.searchBtn.disabled = false;
         hideLoading();
     }
 }
@@ -1266,8 +1307,10 @@ function getUserLocation() {
             async (position) => {
                 currentLat = position.coords.latitude;
                 currentLon = position.coords.longitude;
-                await fetchWeatherData(currentLat, currentLon);
-                showToast(translations[currentLang].successLocation, 'success');
+                const refreshed = await fetchWeatherData(currentLat, currentLon);
+                if (refreshed) {
+                    showToast(translations[currentLang].successLocation, 'success');
+                }
             },
             (error) => {
                 // Silently fail - user can search manually
@@ -1426,13 +1469,8 @@ async function sendChatMessage() {
     addChatMessage(message, 'user');
     elements.chatInput.value = '';
 
-    if (!OPENAI_API_KEY || OPENAI_API_KEY === 'your-openai-api-key') {
-        addChatMessage('The AI assistant is not configured. Add an OpenAI API key to config.js and try again.', 'bot');
-        return;
-    }
-
     if (!weatherData || !forecastData?.list?.length) {
-        addChatMessage('Weather data is still loading. Please wait a moment and try again.', 'bot');
+        addChatMessage(apiClient.getLocalizedMessage('CHAT_WEATHER_LOADING', currentLang), 'bot');
         return;
     }
 
@@ -1442,46 +1480,46 @@ async function sendChatMessage() {
     const loadingMessage = addChatMessage('Thinking', 'bot', true);
 
     try {
-        const response = await fetch(OPENAI_URL, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${OPENAI_API_KEY}`
-            },
-            body: JSON.stringify({
-                model: window.WEATHERWISE_CONFIG?.openAiModel || 'gpt-3.5-turbo',
-                temperature: 0.4,
-                messages: [
-                    {
-                        role: 'system',
-                        content: `You are WeatherWise, a helpful weather assistant. Answer the user's question using the supplied live weather context. If the question is unrelated to weather, politely say you can only help with weather. Do not invent weather data. Respond in the user's language when possible. Keep answers concise.\n\nLive weather context:\n${formatWeatherContext()}`
-                    },
-                    { role: 'user', content: message }
-                ]
-            })
+        const answer = await apiClient.getChatAnswer({
+            message,
+            weatherContext: formatWeatherContext()
         });
-
-        const data = await response.json();
-        if (!response.ok) {
-            throw new Error(data.error?.message || `OpenAI request failed (${response.status})`);
-        }
-
-        const answer = data.choices?.[0]?.message?.content?.trim();
-        if (!answer) throw new Error('OpenAI returned an empty response');
 
         loadingMessage.remove();
         addChatMessage(answer, 'bot');
         if (voiceMode) speakText(answer);
     } catch (error) {
-        console.error('Chatbot API error:', error);
+        console.error('Chat request failed:', error.code || error);
         loadingMessage.remove();
-        addChatMessage('I could not reach the AI assistant right now. Please check your API configuration and try again.', 'bot');
+        addChatMessage(apiClient.getErrorMessage(error, currentLang), 'bot');
     } finally {
+        // The chat controls are always re-enabled so a failed request
+        // can never leave the UI permanently disabled.
         chatRequestInProgress = false;
         elements.sendChatBtn.disabled = false;
         elements.chatInput.disabled = false;
         elements.chatInput.focus();
     }
+}
+
+function formatWeatherContext() {
+    if (!weatherData) return '';
+
+    const lines = [];
+    lines.push(`Location: ${currentCity || weatherData.name}`);
+    lines.push(`Current: ${Math.round(weatherData.main.temp)} C, ${weatherData.weather[0].description}`);
+    lines.push(`Humidity: ${weatherData.main.humidity}%, Wind: ${Math.round(weatherData.wind.speed * 3.6)} km/h`);
+
+    if (typeof WeatherUtils !== 'undefined' && forecastData) {
+        const days = WeatherUtils.parseForecastData(forecastData).slice(0, 3);
+        if (days.length) {
+            lines.push(`Forecast: ${days.map(day =>
+                `${day.date.toDateString()}: ${day.low} to ${day.high} C, ${day.description}`
+            ).join('; ')}`);
+        }
+    }
+
+    return lines.join('\n');
 }
 
 function addChatMessage(message, type, isLoading = false) {
@@ -1572,10 +1610,12 @@ function showToast(message, type = 'info') {
         info: 'fa-info-circle'
     };
     
-    toast.innerHTML = `
-        <i class="fas ${icons[type]}"></i>
-        <span>${message}</span>
-    `;
+    const icon = document.createElement('i');
+    icon.className = `fas ${icons[type] || icons.info}`;
+    const text = document.createElement('span');
+    // textContent keeps arbitrary message text inert (no HTML injection).
+    text.textContent = String(message ?? '');
+    toast.append(icon, text);
     
     elements.toastContainer.appendChild(toast);
     

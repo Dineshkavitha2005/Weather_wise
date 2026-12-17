@@ -7,6 +7,7 @@ const APP_SHELL = [
     './styles.css',
     './auth.css',
     './app.js',
+    './apiClient.js',
     './auth.js',
     './auth-state.js',
     './cities.js',

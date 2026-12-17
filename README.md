@@ -13,8 +13,23 @@ A modern, feature-rich weather forecast web application built with **vanilla Jav
 ### 🌍 Core Weather Features
 - **Real-Time Weather Data**: Get current weather conditions and detailed forecasts for cities worldwide
 - **Comprehensive Weather Information**: Temperature, humidity, wind speed, pressure, UV index, and visibility
-- **Extended Forecasts**: View weather predictions for the next 7-14 days
+- **Available Forecast**: View provider forecast data for up to 5 days
 - **Smart City Search**: Autocomplete-enabled city search with support for thousands of global cities
+
+### Forecast confidence
+
+WeatherWise labels forecast confidence as **High**, **Moderate**, **Limited**, or **unavailable**. The label describes how complete and consistent the provider's forecast data is; it is not a probability of forecast accuracy and does not mean AI or the forecast is certain. No confidence percentage is shown.
+
+The label is calculated from six equally counted checks:
+
+1. **Forecast availability:** at least 8 valid records in the next 48 hours.
+2. **Forecast horizon:** valid forecast data extends at least 72 hours ahead.
+3. **Record consistency:** timestamps are ordered and no consecutive records are more than 6 hours apart.
+4. **Precipitation probability:** every returned record in the next 48 hours has a numeric probability from 0 to 1.
+5. **Temperature comparison:** current temperature is available, with at least 2 valid forecast temperatures in each of the next two 24-hour periods.
+6. **API data completeness:** at least 90% of returned records include a valid timestamp, temperature, and weather condition.
+
+Each passed check contributes one point internally: 6 checks is **High confidence**, 4-5 is **Moderate confidence**, and 1-3 is **Limited confidence**. The score is not displayed. When fewer than 4 valid records are available in the next 48 hours, or current temperature is missing, confidence is unavailable and WeatherWise displays: “Confidence unavailable because forecast data is incomplete.” The confidence indicator is recalculated whenever forecast data is refreshed. The displayed forecast uses provider data only and shows no more than the available five-day horizon.
 
 ### 🔐 User Experience
 - **Secure Authentication**: User registration and login system with session management

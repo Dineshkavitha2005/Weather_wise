@@ -1,7 +1,8 @@
 const { test, expect } = require('@playwright/test');
 
 const currentWeather = { name: 'London', sys: { country: 'GB', sunrise: 0, sunset: 3600 }, main: { temp: 15, feels_like: 14, humidity: 60, pressure: 1012 }, wind: { speed: 2 }, visibility: 10000, clouds: { all: 0 }, weather: [{ icon: '01d', description: 'clear sky', main: 'Clear', id: 800 }] };
-const forecast = { list: Array.from({ length: 8 }, (_, index) => ({ dt: 1767261600 + index * 10800, main: { temp: 15 + index }, pop: 0.1, weather: [{ icon: '01d', description: 'clear sky', main: 'Clear', id: 800 }] })) };
+const forecastStart = Math.floor(Date.now() / 1000) + 10800;
+const forecast = { list: Array.from({ length: 40 }, (_, index) => ({ dt: forecastStart + index * 10800, main: { temp: 15 + index }, pop: 0.1, weather: [{ icon: '01d', description: 'clear sky', main: 'Clear', id: 800 }] })) };
 
 async function mockWeather(page) {
     await page.route('**/api/weather**', async route => {
@@ -46,4 +47,24 @@ test('switches the interface language', async ({ page }) => {
     await page.locator('#languageSelect').selectOption('es');
     await expect(page.locator('[data-translate="hourlyForecast"]')).toHaveText('Pronóstico de 24 horas');
     await expect(page.locator('html')).toHaveAttribute('lang', 'es');
+});
+
+test('displays a transparent forecast confidence label', async ({ page }) => {
+    const confidence = page.locator('#forecastConfidence');
+    await expect(confidence).toHaveAttribute('data-confidence-level', 'high');
+    await expect(confidence).toContainText('High confidence');
+    await expect(confidence).toContainText('not a probability that the forecast will be correct');
+    await expect(confidence.locator('details summary')).toHaveText('How confidence is assessed');
+});
+
+test('refreshes confidence when forecast data changes', async ({ page }) => {
+    const confidence = page.locator('#forecastConfidence');
+    await expect(confidence).toHaveAttribute('data-confidence-level', 'high');
+    await page.evaluate(() => {
+        forecastData = { list: [] };
+        updateAIPrediction();
+    });
+
+    await expect(confidence).toHaveAttribute('data-confidence-level', 'unavailable');
+    await expect(confidence).toContainText('Confidence unavailable because forecast data is incomplete.');
 });

@@ -90,6 +90,7 @@
                     <div class="location-info">
                         <h1 id="cityName">Loading...</h1>
                         <p id="currentDate" class="date"></p>
+                        <div id="dataStatusBanner" class="data-status-banner" role="status" aria-live="polite" hidden></div>
                     </div>
                     <div class="temperature-display">
                         <img id="weatherIcon" src="" alt="Weather" class="weather-icon-large">
@@ -230,7 +231,10 @@
                 </div>
                 <div class="ai-content" id="aiPredictionContent">
                     <div class="prediction-item">
-                        <h4><i class="fas fa-calendar-plus"></i> <span data-translate="extendedForecast">Extended Forecast (2 Weeks)</span></h4>
+                        <h4><i class="fas fa-calendar-plus"></i> <span>Available Forecast (up to 5 days)</span></h4>
+                        <div id="forecastConfidence" class="forecast-confidence" data-confidence-level="unavailable" role="status" aria-live="polite">
+                            <p>Confidence unavailable because forecast data is incomplete.</p>
+                        </div>
                         <div id="extendedForecast" class="extended-forecast-grid">
                             <!-- Extended forecast will be generated -->
                         </div>
@@ -415,7 +419,9 @@
     <script src="cities.js"></script>
     <!-- Leaflet JS for interactive maps -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="apiClient.js"></script>
     <script src="weatherMap.js"></script>
+    <script src="weatherUtils.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

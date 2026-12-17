@@ -13,8 +13,17 @@ const MAP_CONFIG = {
     }
 };
 
-// OpenWeatherMap API Key
-const OWM_API_KEY = window.WEATHERWISE_CONFIG?.openWeatherApiKey;
+// Weather requests (geocoding, current conditions, reverse geocoding) and
+// weather tiles go through the same-origin /api/weather proxy via
+// WeatherApiClient. No API key lives in browser code.
+const mapApiClient = window.WeatherApiClient;
+if (!mapApiClient) {
+    throw new Error('Weather API client failed to load. Check that apiClient.js is included before weatherMap.js.');
+}
+
+function getMapLang() {
+    return typeof currentLang !== 'undefined' ? currentLang : 'en';
+}
 
 // Weather Map Layers
 const WEATHER_LAYERS = {
@@ -22,7 +31,7 @@ const WEATHER_LAYERS = {
         name: 'Temperature',
         translationKey: 'temperature',
         icon: 'fa-temperature-high',
-        url: `https://tile.openweathermap.org/map/temp_new/{z}/{x}/{y}.png?appid=${OWM_API_KEY}`,
+        url: '/api/weather?type=tile&layer=temp_new&z={z}&x={x}&y={y}',
         legend: [
             { color: '#821692', label: '-40°C' },
             { color: '#0000FF', label: '-20°C' },
@@ -36,7 +45,7 @@ const WEATHER_LAYERS = {
         name: 'Precipitation',
         translationKey: 'precipitation',
         icon: 'fa-cloud-rain',
-        url: `https://tile.openweathermap.org/map/precipitation_new/{z}/{x}/{y}.png?appid=${OWM_API_KEY}`,
+        url: '/api/weather?type=tile&layer=precipitation_new&z={z}&x={x}&y={y}',
         legend: [
             { color: '#E8F5FF', label: 'Light' },
             { color: '#87CEEB', label: 'Moderate' },
@@ -48,7 +57,7 @@ const WEATHER_LAYERS = {
         name: 'Clouds',
         translationKey: 'clouds',
         icon: 'fa-cloud',
-        url: `https://tile.openweathermap.org/map/clouds_new/{z}/{x}/{y}.png?appid=${OWM_API_KEY}`,
+        url: '/api/weather?type=tile&layer=clouds_new&z={z}&x={x}&y={y}',
         legend: [
             { color: 'rgba(255,255,255,0.1)', label: 'Clear' },
             { color: 'rgba(255,255,255,0.5)', label: 'Partly' },
@@ -60,7 +69,7 @@ const WEATHER_LAYERS = {
         name: 'Wind Speed',
         translationKey: 'windSpeed',
         icon: 'fa-wind',
-        url: `https://tile.openweathermap.org/map/wind_new/{z}/{x}/{y}.png?appid=${OWM_API_KEY}`,
+        url: '/api/weather?type=tile&layer=wind_new&z={z}&x={x}&y={y}',
         legend: [
             { color: '#00FF00', label: '0-5 m/s' },
             { color: '#FFFF00', label: '5-10 m/s' },
@@ -72,7 +81,7 @@ const WEATHER_LAYERS = {
         name: 'Pressure',
         translationKey: 'pressure',
         icon: 'fa-gauge-high',
-        url: `https://tile.openweathermap.org/map/pressure_new/{z}/{x}/{y}.png?appid=${OWM_API_KEY}`,
+        url: '/api/weather?type=tile&layer=pressure_new&z={z}&x={x}&y={y}',
         legend: [
             { color: '#FF0000', label: 'Low' },
             { color: '#FFFF00', label: 'Normal' },
@@ -123,7 +132,7 @@ function initWeatherMap() {
     setupMapSearch();
     
     // Get user's location
-    getUserLocation();
+    getMapLocation();
     
     isMapInitialized = true;
 }
@@ -363,36 +372,25 @@ function selectMapSuggestion(cityName, state, country) {
 // Search location on map
 async function searchLocation(query) {
     try {
-        const response = await fetch(
-            `https://api.openweathermap.org/geo/1.0/direct?q=${encodeURIComponent(query)}&limit=1&appid=${OWM_API_KEY}`
-        );
-        const data = await response.json();
-        
-        if (data && data.length > 0) {
-            const { lat, lon, name, country } = data[0];
-            
-            // Pan to location
-            weatherMap.setView([lat, lon], 10);
-            
-            // Add marker with weather info
-            await addWeatherMarker(lat, lon, name, country);
-        } else {
-            showMapToast('Location not found', 'error');
-        }
+        const results = await mapApiClient.geocodeCity(query);
+        const { lat, lon, name, country } = results[0];
+
+        // Pan to location
+        weatherMap.setView([lat, lon], 10);
+
+        // Add marker with weather info
+        await addWeatherMarker(lat, lon, name, country);
     } catch (error) {
-        console.error('Search error:', error);
-        showMapToast('Search failed', 'error');
+        console.error('Map search failed:', error.code || error);
+        showMapToast(mapApiClient.getErrorMessage(error, getMapLang()), 'error');
     }
 }
 
 // Add weather marker
 async function addWeatherMarker(lat, lon, name, country) {
     try {
-        // Get weather data
-        const response = await fetch(
-            `https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lon}&units=metric&appid=${OWM_API_KEY}`
-        );
-        const weather = await response.json();
+        // Get weather data (validated by the API client)
+        const weather = await mapApiClient.getCurrentWeather(lat, lon);
         
         // Create custom icon
         const iconHtml = `
@@ -438,12 +436,13 @@ async function addWeatherMarker(lat, lon, name, country) {
         markers.push(marker);
         
     } catch (error) {
-        console.error('Weather marker error:', error);
+        console.error('Weather marker error:', error.code || error);
+        showMapToast(mapApiClient.getErrorMessage(error, getMapLang()), 'error');
     }
 }
 
 // Get user's location
-function getUserLocation() {
+function getMapLocation() {
     if (navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(
             async (position) => {
@@ -451,18 +450,14 @@ function getUserLocation() {
                 
                 // Get location name
                 try {
-                    const response = await fetch(
-                        `https://api.openweathermap.org/geo/1.0/reverse?lat=${latitude}&lon=${longitude}&limit=1&appid=${OWM_API_KEY}`
-                    );
-                    const data = await response.json();
-                    
-                    if (data && data.length > 0) {
-                        const { name, country } = data[0];
+                    const place = await mapApiClient.reverseGeocode(latitude, longitude);
+                    if (place) {
+                        const { name, country } = place;
                         weatherMap.setView([latitude, longitude], 8);
                         await addWeatherMarker(latitude, longitude, name, country);
                     }
                 } catch (error) {
-                    console.error('Reverse geocoding error:', error);
+                    console.error('Reverse geocoding error:', error.code || error);
                 }
             },
             (error) => {
@@ -504,7 +499,7 @@ function toggleMapFullscreen() {
 // Recenter map
 function recenterMap() {
     if (weatherMap) {
-        getUserLocation();
+        getMapLocation();
     }
 }
 
