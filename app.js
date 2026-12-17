@@ -1012,6 +1012,9 @@ async function handleSearch() {
     showLoading();
     try {
         const location = await searchCity(query);
+        const refreshed = await fetchWeatherData(location.lat, location.lon);
+        if (!refreshed) return;
+
         currentLat = location.lat;
         currentLon = location.lon;
         currentCity = location.name;
@@ -1023,8 +1026,7 @@ async function handleSearch() {
             lat: location.lat,
             lon: location.lon
         });
-        
-        await fetchWeatherData(currentLat, currentLon);
+        updateCurrentWeather();
     } catch (error) {
         console.error('City search failed:', error.code || error);
         showToast(apiClient.getErrorMessage(error, currentLang), 'error');
@@ -1274,7 +1276,7 @@ function removeRecentSearch(index) {
 function addRecentSearchHandlers() {
     // Add click handlers for recent items
     elements.suggestionsList.querySelectorAll('.recent-item').forEach((item) => {
-        item.addEventListener('click', (e) => {
+        item.addEventListener('click', async (e) => {
             // Don't trigger if clicking remove button
             if (e.target.closest('.remove-recent')) return;
             
@@ -1283,10 +1285,13 @@ function addRecentSearchHandlers() {
             if (recentCity) {
                 elements.citySearch.value = recentCity.name;
                 hideSuggestions();
-                currentLat = recentCity.lat;
-                currentLon = recentCity.lon;
-                currentCity = recentCity.name;
-                fetchWeatherData(currentLat, currentLon);
+                const refreshed = await fetchWeatherData(recentCity.lat, recentCity.lon);
+                if (refreshed) {
+                    currentLat = recentCity.lat;
+                    currentLon = recentCity.lon;
+                    currentCity = recentCity.name;
+                    updateCurrentWeather();
+                }
             }
         });
     });
@@ -1305,10 +1310,12 @@ function getUserLocation() {
     if ('geolocation' in navigator) {
         navigator.geolocation.getCurrentPosition(
             async (position) => {
-                currentLat = position.coords.latitude;
-                currentLon = position.coords.longitude;
-                const refreshed = await fetchWeatherData(currentLat, currentLon);
+                const latitude = position.coords.latitude;
+                const longitude = position.coords.longitude;
+                const refreshed = await fetchWeatherData(latitude, longitude);
                 if (refreshed) {
+                    currentLat = latitude;
+                    currentLon = longitude;
                     showToast(translations[currentLang].successLocation, 'success');
                 }
             },

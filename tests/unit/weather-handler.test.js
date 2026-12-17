@@ -55,4 +55,22 @@ describe('weather API handler', () => {
         expect(result.statusCode).toBe(504);
         expect(JSON.parse(result.body)).toMatchObject({ error: 'TIMEOUT' });
     });
+
+    it('maps an aborted upstream response body to a timeout', async () => {
+        process.env.OPENWEATHER_API_KEY = 'server-test-key';
+        global.fetch = async () => ({
+            ok: true,
+            status: 200,
+            json: async () => {
+                const error = new Error('aborted');
+                error.name = 'AbortError';
+                throw error;
+            },
+            headers: { get: () => 'application/json' }
+        });
+        const result = response();
+        await handleWeatherRequest({ method: 'GET', url: '/api/weather?type=current&lat=1&lon=2' }, result);
+        expect(result.statusCode).toBe(504);
+        expect(JSON.parse(result.body)).toMatchObject({ error: 'TIMEOUT' });
+    });
 });

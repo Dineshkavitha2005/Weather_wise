@@ -458,6 +458,7 @@ function getMapLocation() {
                     }
                 } catch (error) {
                     console.error('Reverse geocoding error:', error.code || error);
+                    showMapToast(mapApiClient.getErrorMessage(error, getMapLang()), 'error');
                 }
             },
             (error) => {

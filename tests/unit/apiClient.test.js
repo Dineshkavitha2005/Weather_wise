@@ -105,6 +105,21 @@ describe('apiClient error categories', () => {
         await expect(api.getCurrentWeather(1, 2, { fetchImpl: hangFetch, timeoutMs: 15 })).rejects.toMatchObject({ code: 'TIMEOUT' });
     });
 
+    it('keeps the timeout active while consuming the response body', async () => {
+        const slowBodyFetch = async (url, init) => ({
+            ok: true,
+            status: 200,
+            json: () => new Promise((resolve, reject) => {
+                init.signal.addEventListener('abort', () => {
+                    const error = new Error('aborted');
+                    error.name = 'AbortError';
+                    reject(error);
+                });
+            })
+        });
+        await expect(api.getCurrentWeather(1, 2, { fetchImpl: slowBodyFetch, timeoutMs: 15 })).rejects.toMatchObject({ code: 'TIMEOUT' });
+    });
+
     it('reads the configured requestTimeoutMs from WEATHERWISE_CONFIG', async () => {
         const previous = globalThis.WEATHERWISE_CONFIG;
         globalThis.WEATHERWISE_CONFIG = { requestTimeoutMs: 25 };
@@ -140,6 +155,11 @@ describe('apiClient error categories', () => {
         await expect(api.getCurrentWeather(1, 2, { fetchImpl })).rejects.toMatchObject({ code });
     });
 
+    it('does not let a generic server code override an HTTP 403', async () => {
+        const fetchImpl = async () => jsonResponse({ error: 'UPSTREAM_ERROR' }, { ok: false, status: 403 });
+        await expect(api.getCurrentWeather(1, 2, { fetchImpl })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    });
+
     it('maps HTTP 504 to TIMEOUT', async () => {
         const fetchImpl = async () => jsonResponse({}, { ok: false, status: 504 });
         await expect(api.getCurrentWeather(1, 2, { fetchImpl })).rejects.toMatchObject({ code: 'TIMEOUT' });
@@ -173,6 +193,11 @@ describe('apiClient error categories', () => {
         await expect(api.getCurrentWeather(1, 2, { fetchImpl: nullFetch })).rejects.toMatchObject({ code: 'MALFORMED_JSON' });
     });
 
+    it('rejects responses marked not-ok even when the status is successful', async () => {
+        const fetchImpl = async () => jsonResponse(validCurrent, { ok: false, status: 200 });
+        await expect(api.getCurrentWeather(1, 2, { fetchImpl })).rejects.toMatchObject({ code: 'API_ERROR' });
+    });
+
     it('rejects incomplete weather payloads with INCOMPLETE_PAYLOAD', async () => {
         const missingWind = { ...validCurrent };
         delete missingWind.wind;
@@ -203,17 +228,17 @@ describe('apiClient chatbot errors', () => {
         await expect(api.getChatAnswer({ message: 'hi' }, { fetchImpl })).rejects.toMatchObject({ code: 'CHAT_UNAVAILABLE' });
     });
 
-    it('rejects empty or missing chat answers with MALFORMED_JSON', async () => {
+    it('shows a chatbot-specific message for malformed or missing answers', async () => {
         const empty = async () => jsonResponse({ answer: '   ' });
-        await expect(api.getChatAnswer({ message: 'hi' }, { fetchImpl: empty })).rejects.toMatchObject({ code: 'MALFORMED_JSON' });
+        await expect(api.getChatAnswer({ message: 'hi' }, { fetchImpl: empty })).rejects.toMatchObject({ code: 'CHAT_UNAVAILABLE' });
 
         const missing = async () => jsonResponse({});
-        await expect(api.getChatAnswer({ message: 'hi' }, { fetchImpl: missing })).rejects.toMatchObject({ code: 'MALFORMED_JSON' });
+        await expect(api.getChatAnswer({ message: 'hi' }, { fetchImpl: missing })).rejects.toMatchObject({ code: 'CHAT_UNAVAILABLE' });
     });
 
-    it('keeps network failures as NETWORK_ERROR for chat', async () => {
+    it('shows a chatbot-specific message for network failures', async () => {
         const fetchImpl = async () => { throw new TypeError('fetch failed'); };
-        await expect(api.getChatAnswer({ message: 'hi' }, { fetchImpl })).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+        await expect(api.getChatAnswer({ message: 'hi' }, { fetchImpl })).rejects.toMatchObject({ code: 'CHAT_UNAVAILABLE' });
     });
 });
 

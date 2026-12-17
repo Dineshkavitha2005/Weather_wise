@@ -306,11 +306,23 @@
     // Chat endpoints surface upstream (OpenAI) failures as generic statuses;
     // translate them into assistant-specific wording for the user.
     const CHAT_CODE_REMAP = {
+        NETWORK_ERROR: 'CHAT_UNAVAILABLE',
+        FORBIDDEN: 'CHAT_UNAVAILABLE',
+        NOT_FOUND: 'CHAT_UNAVAILABLE',
         UNAUTHORIZED: 'CHAT_UNAVAILABLE',
         SERVER_ERROR: 'CHAT_UNAVAILABLE',
         BAD_GATEWAY: 'CHAT_UNAVAILABLE',
-        SERVICE_UNAVAILABLE: 'CHAT_UNAVAILABLE'
+        SERVICE_UNAVAILABLE: 'CHAT_UNAVAILABLE',
+        MALFORMED_JSON: 'CHAT_UNAVAILABLE'
     };
+
+    const GENERIC_SERVER_CODES = new Set([
+        'UPSTREAM_ERROR',
+        'UPSTREAM_SERVER_ERROR',
+        'SERVER_ERROR',
+        'SERVICE_UNAVAILABLE',
+        'BAD_GATEWAY'
+    ]);
 
     class WeatherApiError extends Error {
         constructor(code, options = {}) {
@@ -364,7 +376,8 @@
     }
 
     function mapStatusToCode(status, serverCode) {
-        if (serverCode && SERVER_CODE_MAP[serverCode]) return SERVER_CODE_MAP[serverCode];
+        const mappedServerCode = serverCode && SERVER_CODE_MAP[serverCode];
+        if (mappedServerCode && !GENERIC_SERVER_CODES.has(serverCode)) return mappedServerCode;
         if (status === 400) return 'BAD_REQUEST';
         if (status === 401) return 'UNAUTHORIZED';
         if (status === 403) return 'FORBIDDEN';
@@ -376,6 +389,7 @@
         if (status === 504) return 'TIMEOUT';
         if (status >= 500) return 'SERVER_ERROR';
         if (status >= 400) return 'API_ERROR';
+        if (mappedServerCode) return mappedServerCode;
         return 'API_ERROR';
     }
 
@@ -424,46 +438,54 @@
             requestInit.headers = headers;
         }
 
-        let response;
         try {
-            response = await doFetch(url, requestInit);
-        } catch (error) {
-            if (timedOut || (error && error.name === 'AbortError')) throw new WeatherApiError('TIMEOUT');
-            throw new WeatherApiError(resolveOfflineFlag(offline) ? 'OFFLINE' : 'NETWORK_ERROR');
+            let response;
+            try {
+                response = await doFetch(url, requestInit);
+            } catch (error) {
+                if (timedOut || (error && error.name === 'AbortError')) throw new WeatherApiError('TIMEOUT');
+                throw new WeatherApiError(resolveOfflineFlag(offline) ? 'OFFLINE' : 'NETWORK_ERROR');
+            }
+            if (timedOut) throw new WeatherApiError('TIMEOUT');
+
+            const status = response && Number(response.status);
+            const ok = Boolean(response && response.ok);
+
+            if (!ok || !Number.isFinite(status) || status >= 400) {
+                let bodyData = null;
+                try {
+                    bodyData = await response.json();
+                } catch (parseError) {
+                    if (timedOut || (parseError && parseError.name === 'AbortError')) {
+                        throw new WeatherApiError('TIMEOUT');
+                    }
+                }
+                if (timedOut) throw new WeatherApiError('TIMEOUT');
+                throw new WeatherApiError(mapStatusToCode(status, pickServerCode(bodyData)), { status: Number.isFinite(status) ? status : null });
+            }
+
+            let data;
+            try {
+                data = await response.json();
+            } catch (parseError) {
+                if (timedOut || (parseError && parseError.name === 'AbortError')) {
+                    throw new WeatherApiError('TIMEOUT');
+                }
+                throw new WeatherApiError('MALFORMED_JSON', { status });
+            }
+            if (timedOut) throw new WeatherApiError('TIMEOUT');
+            if (data === null || data === undefined) {
+                throw new WeatherApiError('MALFORMED_JSON', { status });
+            }
+            if (typeof data === 'object' && !Array.isArray(data) && Number(data.cod) >= 400) {
+                throw new WeatherApiError(mapStatusToCode(Number(data.cod), pickServerCode(data)), { status });
+            }
+
+            return data;
         } finally {
             clearTimeout(timer);
             if (signal && typeof signal.removeEventListener === 'function') signal.removeEventListener('abort', onOuterAbort);
         }
-
-        if (timedOut) throw new WeatherApiError('TIMEOUT');
-
-        const status = response && Number(response.status);
-        const ok = Boolean(response && response.ok);
-
-        if (!ok || !Number.isFinite(status) || status >= 400) {
-            let bodyData = null;
-            try {
-                bodyData = await response.json();
-            } catch (parseError) {
-                bodyData = null;
-            }
-            throw new WeatherApiError(mapStatusToCode(status, pickServerCode(bodyData)), { status: Number.isFinite(status) ? status : null });
-        }
-
-        let data;
-        try {
-            data = await response.json();
-        } catch (parseError) {
-            throw new WeatherApiError('MALFORMED_JSON', { status });
-        }
-        if (data === null || data === undefined) {
-            throw new WeatherApiError('MALFORMED_JSON', { status });
-        }
-        if (typeof data === 'object' && !Array.isArray(data) && Number(data.cod) >= 400) {
-            throw new WeatherApiError(mapStatusToCode(Number(data.cod), pickServerCode(data)), { status });
-        }
-
-        return data;
     }
 
     function validateCurrentWeather(data) {

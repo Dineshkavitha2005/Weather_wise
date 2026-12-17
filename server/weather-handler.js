@@ -36,24 +36,41 @@ async function fetchUpstream(path, options = {}) {
     const separator = path.includes('?') ? '&' : '?';
     const url = `${OWM_BASE_URL}${path}${separator}appid=${encodeURIComponent(process.env.OPENWEATHER_API_KEY)}`;
 
-    let response;
     try {
-        response = await fetch(url, { ...options, signal: controller.signal });
+        let response;
+        try {
+            response = await fetch(url, { ...options, signal: controller.signal });
+        } catch (error) {
+            throw safeError(error.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR', 'Weather service could not be reached.', error.name === 'AbortError' ? 504 : 502);
+        }
+
+        if (options.binary) {
+            if (!response.ok) throw mapUpstreamError(response.status, null);
+            return { body: Buffer.from(await response.arrayBuffer()), contentType: response.headers.get('content-type') || 'image/png' };
+        }
+
+        let data;
+        try {
+            data = await response.json();
+        } catch (error) {
+            if (controller.signal.aborted || (error && error.name === 'AbortError')) {
+                throw safeError('TIMEOUT', 'Weather service request timed out.', 504);
+            }
+            data = null;
+        }
+        if (controller.signal.aborted) throw safeError('TIMEOUT', 'Weather service request timed out.', 504);
+        if (!response.ok || (data && Number(data.cod) >= 400)) throw mapUpstreamError(response.status, data);
+        if (data === null || typeof data !== 'object') throw safeError('MALFORMED_RESPONSE', 'Weather service returned an invalid response.', 502);
+        return data;
     } catch (error) {
-        throw safeError(error.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK_ERROR', 'Weather service could not be reached.', error.name === 'AbortError' ? 504 : 502);
+        if (error && typeof error.code === 'string' && Number.isFinite(error.status)) throw error;
+        if (controller.signal.aborted || error.name === 'AbortError') {
+            throw safeError('TIMEOUT', 'Weather service request timed out.', 504);
+        }
+        throw safeError('NETWORK_ERROR', 'Weather service could not be reached.', 502);
     } finally {
         clearTimeout(timeout);
     }
-
-    if (options.binary) {
-        if (!response.ok) throw mapUpstreamError(response.status, null);
-        return { body: Buffer.from(await response.arrayBuffer()), contentType: response.headers.get('content-type') || 'image/png' };
-    }
-
-    const data = await response.json().catch(() => null);
-    if (!response.ok || (data && Number(data.cod) >= 400)) throw mapUpstreamError(response.status, data);
-    if (data === null || typeof data !== 'object') throw safeError('MALFORMED_RESPONSE', 'Weather service returned an invalid response.', 502);
-    return data;
 }
 
 function mapUpstreamError(status, data) {
