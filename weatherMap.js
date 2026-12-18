@@ -185,10 +185,10 @@ function setWeatherLayer(layerType) {
 
 // Get translated layer name
 function getLayerName(layer) {
-    if (typeof translations !== 'undefined' && typeof currentLang !== 'undefined') {
-        const t = translations[currentLang];
-        if (t && t[layer.translationKey]) {
-            return t[layer.translationKey];
+    if (typeof getTranslation === 'function') {
+        const value = getTranslation(layer.translationKey, currentLang);
+        if (value !== layer.translationKey) {
+            return value;
         }
     }
     return layer.name;

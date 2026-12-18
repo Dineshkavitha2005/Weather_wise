@@ -16,17 +16,30 @@ function setupInstallPrompt() {
 
     if (!isMobile || isStandalone || sessionStorage.getItem('weatherwise_install_dismissed')) return;
 
+    // Resolve the UI language the same way app.js does (localStorage, default en)
+    // so the install prompt matches the selected language even though it may
+    // render before app.js has finished loading preferences.
+    const savedLang = (typeof localStorage !== 'undefined' && localStorage.getItem('weatherwise_lang')) || 'en';
+    const lang = savedLang;
+    const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const title = typeof getTranslation === 'function' ? getTranslation('installTitle', lang) : 'Install WeatherWise';
+    const copy = typeof getTranslation === 'function'
+        ? getTranslation(isIos ? 'installIphoneCopy' : 'installCopy', lang)
+        : (isIos ? 'Tap Share, then Add to Home Screen.' : 'Keep your forecast one tap away, even offline.');
+    const installLabel = typeof getTranslation === 'function' ? getTranslation('installButton', lang) : 'Install';
+    const laterLabel = typeof getTranslation === 'function' ? getTranslation('installLater', lang) : 'Later';
+    const dismissAria = typeof getTranslation === 'function' ? getTranslation('dismissInstall', lang) : 'Dismiss install prompt';
     const prompt = document.createElement('aside');
     prompt.className = 'install-prompt';
     prompt.setAttribute('aria-live', 'polite');
     prompt.innerHTML = `
         <div class="install-prompt-content">
-            <strong class="install-prompt-title">Install WeatherWise</strong>
-            <span class="install-prompt-copy">${/iPhone|iPad|iPod/i.test(navigator.userAgent) ? 'Tap Share, then Add to Home Screen.' : 'Keep your forecast one tap away, even offline.'}</span>
+            <strong class="install-prompt-title">${title}</strong>
+            <span class="install-prompt-copy">${copy}</span>
         </div>
         <div class="install-prompt-actions">
-            <button class="install-prompt-install" type="button">Install</button>
-            <button class="install-prompt-dismiss" type="button" aria-label="Dismiss install prompt">Later</button>
+            <button class="install-prompt-install" type="button">${installLabel}</button>
+            <button class="install-prompt-dismiss" type="button" aria-label="${dismissAria}">${laterLabel}</button>
         </div>`;
     document.body.appendChild(prompt);
 

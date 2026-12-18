@@ -72,7 +72,6 @@
 html {
     scroll-behavior: smooth;
     width: 100%;
-    overflow-x: hidden;
 }
 
 body {
@@ -81,8 +80,10 @@ body {
     min-height: 100vh;
     color: var(--text-primary);
     line-height: 1.6;
-    overflow-x: hidden;
     width: 100%;
+    /* Prevent long unbreakable strings (translations, city names) from
+       overflowing the viewport on narrow screens. */
+    overflow-wrap: anywhere;
 }
 
 /* Background Animation */
@@ -409,8 +410,8 @@ body::after {
     background: rgba(0, 100, 150, 0.8);
     border: 2px solid rgba(255, 255, 255, 0.5);
     color: white;
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
     border-radius: var(--radius-full);
     cursor: pointer;
     display: flex;
@@ -418,6 +419,7 @@ body::after {
     justify-content: center;
     transition: all var(--transition-fast);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+    flex-shrink: 0;
 }
 
 .btn-icon:hover {
@@ -433,14 +435,16 @@ body::after {
     background: transparent;
     border: none;
     color: inherit;
-    width: 32px;
-    height: 32px;
+    width: 44px;
+    height: 44px;
     border-radius: var(--radius-full);
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
     transition: all var(--transition-fast);
+    flex-shrink: 0;
+    padding: 0;
 }
 
 .btn-icon-small:hover {
@@ -1623,6 +1627,7 @@ body::after {
     border-radius: var(--radius-md);
     box-shadow: 0 4px 20px var(--shadow-strong);
     min-width: 200px;
+    max-width: min(280px, calc(100vw - var(--spacing-md) * 2));
     opacity: 0;
     visibility: hidden;
     transform: translateY(-10px);
@@ -1674,6 +1679,8 @@ body::after {
     cursor: pointer;
     font-family: inherit;
     font-size: 0.95rem;
+    overflow-wrap: anywhere;
+    white-space: normal;
 }
 
 .dropdown-item:hover {
@@ -1702,6 +1709,7 @@ body::after {
     bottom: 75px;
     right: 0;
     width: 280px;
+    max-width: min(280px, calc(100vw - var(--spacing-xl) * 2));
     background: var(--bg-card);
     border-radius: var(--radius-lg);
     padding: var(--spacing-md);
@@ -1801,11 +1809,12 @@ body::after {
 }
 
 .chatbot-window {
-    position: absolute;
-    bottom: 70px;
-    right: 0;
+    position: fixed;
+    bottom: calc(var(--spacing-xl) + 75px);
+    right: var(--spacing-xl);
     width: 380px;
-    max-height: 550px;
+    max-width: min(380px, calc(100vw - var(--spacing-xl) * 2));
+    max-height: min(550px, 75vh);
     background: var(--bg-card);
     border-radius: var(--radius-lg);
     box-shadow: 0 10px 40px var(--shadow-strong);
@@ -2044,6 +2053,82 @@ body::after {
     min-height: 30px;
 }
 
+/* ---- Visual state: listening (recognition active) ---- */
+.voice-overlay.listening .voice-circle {
+    background: var(--accent-success, #22c55e);
+    animation: voicePulse 0.8s ease-in-out infinite;
+}
+
+.voice-overlay.listening .voice-circle:nth-child(2) {
+    animation-delay: 0.15s;
+}
+
+.voice-overlay.listening .voice-circle:nth-child(3) {
+    animation-delay: 0.3s;
+}
+
+@keyframes voicePulseListening {
+    0%, 100% { transform: scale(1); opacity: 0.6; }
+    50% { transform: scale(1.6); opacity: 1; }
+}
+
+.voice-overlay.listening .voice-animation {
+    animation: voicePulseListening 1s ease-in-out infinite;
+}
+
+/* ---- Visual state: speaking (TTS active) ---- */
+.voice-overlay.speaking .voice-circle {
+    background: var(--accent-primary, #3b82f6);
+    animation: voicePulse 1.2s ease-in-out infinite;
+}
+
+.voice-overlay.speaking .voice-circle:nth-child(2) {
+    animation-delay: 0.3s;
+}
+
+.voice-overlay.speaking .voice-circle:nth-child(3) {
+    animation-delay: 0.6s;
+}
+
+/* ---- Microphone button states ---- */
+.btn-icon .fa-microphone-slash,
+.btn-icon-small .fa-microphone-slash {
+    color: var(--accent-danger, #ef4444);
+    animation: micPulse 1.2s ease-in-out infinite;
+}
+
+.btn-icon .fa-microphone,
+.btn-icon-small .fa-microphone {
+    color: var(--accent-primary, #3b82f6);
+}
+
+@keyframes micPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.6; transform: scale(1.15); }
+}
+
+/* ---- Cancel button emphasis when listening/speaking ---- */
+.voice-overlay.listening #closeVoice,
+.voice-overlay.speaking #closeVoice {
+    background: rgba(239, 68, 68, 0.3);
+    border: 1px solid rgba(239, 68, 68, 0.5);
+}
+
+.voice-overlay.listening #closeVoice:hover,
+.voice-overlay.speaking #closeVoice:hover {
+    background: rgba(239, 68, 68, 0.5);
+}
+
+/* ---- Voice button active state (voice mode toggle) ---- */
+#voiceModeBtn.active {
+    background: var(--accent-primary);
+    color: white;
+}
+
+#voiceModeBtn.active i {
+    color: white;
+}
+
 .btn-secondary {
     background: rgba(255, 255, 255, 0.2);
     border: none;
@@ -2111,7 +2196,7 @@ body::after {
     align-items: center;
     gap: var(--spacing-md);
     animation: slideIn 0.3s ease;
-    max-width: 350px;
+    max-width: min(350px, calc(100vw - var(--spacing-xl) * 2));
 }
 
 @keyframes slideIn {
@@ -2241,8 +2326,8 @@ body::after {
     }
     
     .chatbot-window {
-        width: calc(100vw - var(--spacing-xl) * 2);
-        right: calc(-1 * var(--spacing-xl) + 60px);
+        right: var(--spacing-xl);
+        max-width: min(380px, calc(100vw - var(--spacing-xl) * 2));
     }
     
     .monthly-calendar {
@@ -2331,9 +2416,9 @@ body::after {
     }
     
     .chatbot-window {
-        bottom: 70px;
-        right: 0;
-        width: calc(100vw - var(--spacing-md) * 2);
+        bottom: calc(var(--spacing-md) + 75px);
+        right: var(--spacing-md);
+        max-width: min(380px, calc(100vw - var(--spacing-md) * 2));
     }
 }
 
