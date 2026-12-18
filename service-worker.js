@@ -1,8 +1,11 @@
-const STATIC_CACHE = 'weatherwise-static-v1';
-const RUNTIME_CACHE = 'weatherwise-runtime-v1';
+const CACHE_VERSION = 'v3';
+const STATIC_CACHE = `weatherwise-static-${CACHE_VERSION}`;
+const RUNTIME_CACHE = `weatherwise-runtime-${CACHE_VERSION}`;
+
 const APP_SHELL = [
     './',
     './index.html',
+    './offline.html',
     './auth.html',
     './styles.css',
     './auth.css',
@@ -11,58 +14,166 @@ const APP_SHELL = [
     './auth.js',
     './auth-state.js',
     './cities.js',
-    './config.js',
     './translations.js',
+    './voice.js',
     './weatherMap.js',
     './weatherUtils.js',
+    './theme.js',
     './pwa.js',
     './manifest.json',
+    './icons/icon-192.png',
+    './icons/icon-512.png',
+    './icons/icon-maskable-192.png',
+    './icons/icon-maskable-512.png',
+    './icons/apple-touch-icon.png',
     './icons/icon-192.svg',
     './icons/icon-512.svg'
 ];
 
+const OPTIONAL_SHELL = [
+    './config.js'
+];
+
+const SENSITIVE_PARAM_NAMES = new Set([
+    'appid',
+    'apikey',
+    'api_key',
+    'token',
+    'access_token',
+    'id_token',
+    'refresh_token',
+    'secret',
+    'password',
+    'code',
+    'state',
+    'oobcode'
+]);
+
+const SENSITIVE_PATH_PATTERNS = [
+    /\/api\//i,
+    /\/\.netlify\/functions\//i,
+    /\/netlify\/functions\//i,
+    /\/__\/auth\//i,
+    /\/oauth/i,
+    /\/token/i,
+    /\/session/i
+];
+
+function isSensitiveRequest(request, requestUrl) {
+    if (requestUrl.origin !== self.location.origin) return true;
+    if (requestUrl.pathname.startsWith('/api/')) return true;
+    if (SENSITIVE_PATH_PATTERNS.some(pattern => pattern.test(requestUrl.pathname))) return true;
+
+    if (request.headers) {
+        if (request.headers.has('authorization') || request.headers.has('x-api-key') || request.headers.has('x-auth-token')) {
+            return true;
+        }
+    }
+
+    for (const [key] of requestUrl.searchParams.entries()) {
+        if (SENSITIVE_PARAM_NAMES.has(key.toLowerCase())) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+function isCacheableResponse(response) {
+    if (!response || !response.ok) return false;
+    if (response.type !== 'basic') return false;
+    if (response.headers) {
+        const cacheControl = (response.headers.get('cache-control') || '').toLowerCase();
+        if (cacheControl.includes('no-store') || cacheControl.includes('private')) return false;
+        if (response.headers.has('set-cookie')) return false;
+    }
+    return true;
+}
+
+async function precacheAppShell() {
+    const cache = await caches.open(STATIC_CACHE);
+    const requests = APP_SHELL.map(url => new Request(url, { cache: 'reload' }));
+    await cache.addAll(requests);
+
+    await Promise.all(OPTIONAL_SHELL.map(async url => {
+        try {
+            const response = await fetch(new Request(url, { cache: 'reload' }));
+            if (response && response.ok && response.type === 'basic'
+                && !(response.headers && response.headers.has('set-cookie'))) {
+                await cache.put(url, response);
+            }
+        } catch (error) {
+            // Optional files such as gitignored config.js may not exist in all environments.
+        }
+    }));
+}
+
 self.addEventListener('install', event => {
-    event.waitUntil(caches.open(STATIC_CACHE).then(cache => cache.addAll(APP_SHELL)));
-    self.skipWaiting();
+    event.waitUntil(precacheAppShell());
 });
 
 self.addEventListener('activate', event => {
     event.waitUntil(
-        caches.keys().then(keys => Promise.all(
-            keys.filter(key => ![STATIC_CACHE, RUNTIME_CACHE].includes(key))
-                .map(key => caches.delete(key))
-        ))
+        caches.keys()
+            .then(keys => Promise.all(
+                keys.filter(key => ![STATIC_CACHE, RUNTIME_CACHE].includes(key))
+                    .map(key => caches.delete(key))
+            ))
+            .then(() => self.clients.claim())
     );
-    self.clients.claim();
+});
+
+self.addEventListener('message', event => {
+    if (event.data && event.data.type === 'SKIP_WAITING') {
+        self.skipWaiting();
+    }
 });
 
 self.addEventListener('fetch', event => {
-    const requestUrl = new URL(event.request.url);
     if (event.request.method !== 'GET') return;
 
-    if (requestUrl.origin === self.location.origin && event.request.mode === 'navigate') {
-        event.respondWith(networkFirst(event.request, './index.html'));
+    const requestUrl = new URL(event.request.url);
+    if (requestUrl.origin !== self.location.origin) return;
+    if (requestUrl.pathname.startsWith('/api/')) return;
+    if (isSensitiveRequest(event.request, requestUrl)) return;
+
+    if (event.request.mode === 'navigate') {
+        event.respondWith(networkFirstNavigation(event.request, requestUrl));
         return;
     }
 
-    if (requestUrl.origin === self.location.origin && requestUrl.pathname.startsWith('/api/')) return;
-
-    if (requestUrl.origin === self.location.origin) {
-        event.respondWith(cacheFirst(event.request));
-    }
+    event.respondWith(cacheFirst(event.request));
 });
 
-async function networkFirst(request, fallbackUrl) {
-    const cache = await caches.open(RUNTIME_CACHE);
+async function networkFirstNavigation(request, requestUrl) {
+    const runtimeCache = await caches.open(RUNTIME_CACHE);
     try {
         const response = await fetch(request);
-        if (response.ok) cache.put(request, response.clone());
+        if (isCacheableResponse(response)) {
+            await runtimeCache.put(request, response.clone());
+        }
         return response;
     } catch (error) {
-        const cached = await cache.match(request);
-        if (cached) return cached;
-        if (fallbackUrl) return caches.match(fallbackUrl);
-        throw error;
+        const cachedExact = await caches.match(request);
+        if (cachedExact) return cachedExact;
+
+        if (requestUrl.pathname === '/' || requestUrl.pathname.endsWith('/index.html')) {
+            const indexFallback = await caches.match('./index.html');
+            if (indexFallback) return indexFallback;
+        }
+        if (requestUrl.pathname.endsWith('/auth.html')) {
+            const authFallback = await caches.match('./auth.html');
+            if (authFallback) return authFallback;
+        }
+
+        const offlineFallback = await caches.match('./offline.html');
+        if (offlineFallback) return offlineFallback;
+
+        return new Response('Offline', {
+            status: 503,
+            statusText: 'Service Unavailable',
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+        });
     }
 }
 
@@ -70,10 +181,18 @@ async function cacheFirst(request) {
     const cached = await caches.match(request);
     if (cached) return cached;
 
-    const response = await fetch(request);
-    if (response.ok) {
-        const cache = await caches.open(RUNTIME_CACHE);
-        cache.put(request, response.clone());
+    try {
+        const response = await fetch(request);
+        if (isCacheableResponse(response)) {
+            const runtimeCache = await caches.open(RUNTIME_CACHE);
+            await runtimeCache.put(request, response.clone());
+        }
+        return response;
+    } catch (error) {
+        return new Response('Offline', {
+            status: 503,
+            statusText: 'Service Unavailable',
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+        });
     }
-    return response;
 }

@@ -14,6 +14,8 @@ let currentCity = 'London';
 let currentLat = 51.5074;
 let currentLon = -0.1278;
 let currentLang = 'en';
+// Theme is owned by ThemeModule (single source of truth). currentTheme mirrors
+// the resolved theme for the lifetime of the page.
 let currentTheme = 'light';
 let weatherData = null;
 let forecastData = null;
@@ -25,9 +27,30 @@ let highlightedSuggestionIndex = -1;
 let currentSuggestions = [];
 let recentSearches = [];
 let chatRequestInProgress = false;
+let chatAbortController = null;
+let activeWeatherRequestId = 0;
+let activeWeatherController = null;
+let activeSearchQuery = '';
+let searchDebounceTimer = null;
+let eventListenersInitialized = false;
+let authObserverInitialized = false;
+let firebaseSdkPromise = null;
+let citiesDbPromise = null;
+let lastStatusError = null;
 let firebaseAuth;
 let authState = WeatherWiseAuthState.initialState;
 const MAX_RECENT_SEARCHES = 5;
+const SEARCH_DEBOUNCE_MS = 150;
+const GEOCODE_CACHE_TTL_MS = 10 * 60 * 1000;
+const WEATHER_CACHE_TTL_MS = 60 * 1000;
+const ONLINE_REFRESH_MIN_AGE_MS = 15 * 1000;
+const MAX_MEMORY_CACHE_ENTRIES = 25;
+const geocodeMemoryCache = new Map();
+const weatherMemoryCache = new Map();
+const WEATHER_CACHE_STORAGE_KEY = 'weatherwise_last_forecast_v1';
+const OFFLINE_WEATHER_ICON_FALLBACK = './icons/icon-192.svg';
+const FIREBASE_APP_CDN = 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js';
+const FIREBASE_AUTH_CDN = 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js';
 
 // DOM Elements
 const elements = {
@@ -102,34 +125,67 @@ document.addEventListener('DOMContentLoaded', () => {
     initializeApp();
 });
 
+function scheduleWeatherMapInit() {
+    if (typeof initWeatherMap !== 'function') return;
+    const mapContainer = document.getElementById('weatherMapContainer');
+    let triggered = false;
+    const triggerInit = () => {
+        if (triggered) return;
+        triggered = true;
+        initWeatherMap();
+    };
+
+    if (mapContainer && typeof IntersectionObserver === 'function') {
+        const observer = new IntersectionObserver((entries) => {
+            if (entries.some(entry => entry.isIntersecting)) {
+                observer.disconnect();
+                triggerInit();
+            }
+        }, { rootMargin: '250px' });
+        observer.observe(mapContainer);
+    }
+
+    // Trigger map initialization once the container is near the viewport or after initial paint.
+    setTimeout(triggerInit, 550);
+}
+
+function ensureCitiesLoaded() {
+    if (typeof searchCities === 'function') {
+        return Promise.resolve();
+    }
+    if (citiesDbPromise) return citiesDbPromise;
+    citiesDbPromise = loadExternalScriptOnce('cities.js').catch(error => {
+        citiesDbPromise = null;
+        throw error;
+    });
+    return citiesDbPromise;
+}
+
 function initializeApp() {
+    // Check user authentication state early so auth controls are ready immediately
+    checkUserAuth();
+
     // Load saved preferences
     loadPreferences();
     
     // Load recent searches
     loadRecentSearches();
-    
-    // Apply theme
+
+    // Apply theme and language before rendering cached weather
     applyTheme();
-    
-    // Apply language
     applyLanguage();
+
+    // Restore last successful forecast for instant/offline viewing
+    restoreLastWeatherCache();
     
     // Set up event listeners
     setupEventListeners();
     
-    // Check user authentication state
-    checkUserAuth();
+    // Lazy-initialize weather map after initial render
+    scheduleWeatherMapInit();
     
-    // Initialize weather map
-    setTimeout(() => {
-        if (typeof initWeatherMap === 'function') {
-            initWeatherMap();
-        }
-    }, 500);
-    
-    // Load default city weather immediately (no loading screen)
-    fetchWeatherData(currentLat, currentLon);
+    // Load default or last viewed city weather immediately (no loading screen)
+    fetchWeatherData(currentLat, currentLon, { cityName: currentCity });
 }
 
 // ==========================================
@@ -147,7 +203,11 @@ function loadPreferences() {
     }
     
     if (savedTheme) {
-        currentTheme = savedTheme;
+        currentTheme = ThemeModule.resolveTheme(savedTheme);
+    } else {
+        // No saved preference: respect the system color-scheme, falling back
+        // to the default ('light') theme.
+        currentTheme = ThemeModule.resolveTheme(null);
     }
     
     if (savedCity) {
@@ -165,22 +225,71 @@ function savePreferences() {
 // User Authentication Management
 // ==========================================
 
-function checkUserAuth() {
-    if (!window.firebase || !window.WEATHERWISE_CONFIG?.firebase) {
+function loadExternalScriptOnce(src) {
+    return new Promise((resolve, reject) => {
+        const existing = document.querySelector(`script[src="${src}"]`);
+        if (existing) {
+            if (existing.dataset.loaded === 'true') {
+                resolve();
+                return;
+            }
+            existing.addEventListener('load', () => resolve(), { once: true });
+            existing.addEventListener('error', reject, { once: true });
+            return;
+        }
+        const script = document.createElement('script');
+        script.src = src;
+        script.async = true;
+        script.onload = () => {
+            script.dataset.loaded = 'true';
+            resolve();
+        };
+        script.onerror = reject;
+        document.head.appendChild(script);
+    });
+}
+
+function ensureFirebaseLoaded() {
+    if (window.firebase) return Promise.resolve(window.firebase);
+    if (firebaseSdkPromise) return firebaseSdkPromise;
+    firebaseSdkPromise = loadExternalScriptOnce(FIREBASE_APP_CDN)
+        .then(() => loadExternalScriptOnce(FIREBASE_AUTH_CDN))
+        .then(() => window.firebase)
+        .catch(error => {
+            firebaseSdkPromise = null;
+            throw error;
+        });
+    return firebaseSdkPromise;
+}
+
+async function checkUserAuth() {
+    const firebaseConfig = window.WEATHERWISE_CONFIG?.firebase;
+    if (!firebaseConfig) {
         updateAuthUI(null);
         return;
     }
-    if (!firebase.apps.length) firebase.initializeApp(window.WEATHERWISE_CONFIG.firebase);
-    firebaseAuth = firebase.auth();
-    firebaseAuth.onAuthStateChanged(user => {
-        authState = WeatherWiseAuthState.reduceAuthState(authState, user
-            ? { type: 'AUTHENTICATED', user }
-            : { type: 'UNAUTHENTICATED' });
-        updateAuthUI(WeatherWiseAuthState.isAuthenticated(authState) ? user : null);
-    }, () => {
-        authState = WeatherWiseAuthState.reduceAuthState(authState, { type: 'AUTH_ERROR' });
+    try {
+        await ensureFirebaseLoaded();
+        if (!window.firebase) {
+            updateAuthUI(null);
+            return;
+        }
+        if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+        firebaseAuth = firebase.auth();
+        if (authObserverInitialized) return;
+        authObserverInitialized = true;
+        firebaseAuth.onAuthStateChanged(user => {
+            authState = WeatherWiseAuthState.reduceAuthState(authState, user
+                ? { type: 'AUTHENTICATED', user }
+                : { type: 'UNAUTHENTICATED' });
+            updateAuthUI(WeatherWiseAuthState.isAuthenticated(authState) ? user : null);
+        }, () => {
+            authState = WeatherWiseAuthState.reduceAuthState(authState, { type: 'AUTH_ERROR' });
+            updateAuthUI(null);
+        });
+    } catch (error) {
         updateAuthUI(null);
-    });
+    }
 }
 
 function updateAuthUI(user) {
@@ -220,11 +329,6 @@ function updateAuthUI(user) {
         if (signupBtn) signupBtn.style.display = 'flex';
         if (logoutBtn) logoutBtn.style.display = 'none';
     }
-    
-    // Add logout handler
-    if (logoutBtn) {
-        logoutBtn.onclick = handleLogout;
-    }
 }
 
 async function handleLogout() {
@@ -250,9 +354,11 @@ function applyTheme() {
 }
 
 function toggleTheme() {
-    currentTheme = currentTheme === 'light' ? 'dark' : 'light';
+    currentTheme = ThemeModule.toggle(currentTheme);
     applyTheme();
     savePreferences();
+    // Map tiles are synced automatically via the theme MutationObserver
+    // in weatherMap.js (watches data-theme on document.documentElement).
 }
 
 // ==========================================
@@ -296,20 +402,44 @@ function applyLanguage() {
         document.documentElement.dir = 'ltr';
     }
     
+    // Announce language change to screen readers
+    const langName = document.querySelector(`#languageSelect option[value="${currentLang}"]`)?.textContent || currentLang;
+    announceToScreenReader(`Language changed to ${langName}`, 'polite');
+    
     // Update weather map translations (layer buttons and legend)
     if (typeof updateMapTranslations === 'function') {
         updateMapTranslations();
     }
+
+    if (elements.dataStatusBanner && !elements.dataStatusBanner.hidden) {
+        renderDataStatus(lastStatusError);
+    }
+
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('weatherwise:languagechange', { detail: { lang: currentLang } }));
+    }
 }
 
 function changeLanguage(lang) {
+    const previousApiLang = typeof getOwmLangCode === 'function' ? getOwmLangCode(currentLang) : currentLang;
+    const nextApiLang = typeof getOwmLangCode === 'function' ? getOwmLangCode(lang) : lang;
+
     currentLang = lang;
     applyLanguage();
     savePreferences();
-    
-    // Refresh weather data with new language
-    if (currentLat && currentLon) {
-        fetchWeatherData(currentLat, currentLon);
+
+    if (weatherData && forecastData) {
+        updateCurrentWeather();
+        updateHourlyForecast();
+        updateWeeklyForecast();
+        updateMonthlyCalendar();
+        updateAIPrediction();
+    }
+
+    const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const hasFreshCompatibleData = previousApiLang === nextApiLang && weatherData && !lastStatusError;
+    if (!isOfflineNow && !hasFreshCompatibleData && currentLat != null && currentLon != null) {
+        fetchWeatherData(currentLat, currentLon, { cityName: currentCity });
     }
 }
 
@@ -318,19 +448,17 @@ function changeLanguage(lang) {
 // ==========================================
 
 function setupEventListeners() {
+    if (eventListenersInitialized) return;
+    eventListenersInitialized = true;
+
     // Search
     elements.searchBtn.addEventListener('click', handleSearch);
-    elements.citySearch.addEventListener('keypress', (e) => {
-        if (e.key === 'Enter') {
-            hideSuggestions();
-            handleSearch();
-        }
-    });
-    
-    // Autocomplete suggestions
+
+    // Autocomplete suggestions & Enter search (single keydown handler avoids duplicate keypress work)
     elements.citySearch.addEventListener('input', handleSearchInput);
     elements.citySearch.addEventListener('keydown', handleSearchKeydown);
     elements.citySearch.addEventListener('focus', () => {
+        ensureCitiesLoaded().catch(() => {});
         const query = elements.citySearch.value.trim();
         if (query.length >= 2) {
             showSuggestions(query);
@@ -359,6 +487,12 @@ function setupEventListeners() {
     elements.languageSelect.addEventListener('change', (e) => {
         changeLanguage(e.target.value);
     });
+
+    // Logout button
+    const logoutBtn = document.getElementById('logoutBtn');
+    if (logoutBtn) {
+        logoutBtn.addEventListener('click', handleLogout);
+    }
     
     // Monthly Navigation
     elements.prevMonth.addEventListener('click', () => navigateMonth(-1));
@@ -368,8 +502,11 @@ function setupEventListeners() {
     elements.chatbotToggle.addEventListener('click', toggleChatbot);
     elements.closeChatbot.addEventListener('click', closeChatbot);
     elements.sendChatBtn.addEventListener('click', sendChatMessage);
-    elements.chatInput.addEventListener('keypress', (e) => {
-        if (e.key === 'Enter') sendChatMessage();
+    elements.chatInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            sendChatMessage();
+        }
     });
     elements.voiceChatBtn.addEventListener('click', startVoiceChat);
     elements.voiceModeBtn.addEventListener('click', toggleVoiceMode);
@@ -377,6 +514,7 @@ function setupEventListeners() {
     // Quick Questions
     document.querySelectorAll('.quick-q').forEach(btn => {
         btn.addEventListener('click', () => {
+            if (chatRequestInProgress) return;
             const question = btn.getAttribute('data-question');
             elements.chatInput.value = question;
             sendChatMessage();
@@ -386,6 +524,18 @@ function setupEventListeners() {
     // Voice Overlay
     elements.closeVoice.addEventListener('click', closeVoiceOverlay);
 
+    // Global Escape key: close voice overlay and chatbot window
+    window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            if (elements.voiceOverlay.classList.contains('active')) {
+                closeVoiceOverlay();
+            }
+            if (elements.chatbotWindow.classList.contains('active')) {
+                closeChatbot();
+            }
+        }
+    });
+
     // Connectivity: surface offline state and auto-refresh when back online.
     window.addEventListener('offline', () => {
         renderDataStatus({ code: 'OFFLINE' });
@@ -393,8 +543,10 @@ function setupEventListeners() {
     });
     window.addEventListener('online', () => {
         showToast(apiClient.getLocalizedMessage('RECONNECTED', currentLang), 'success');
-        if (currentLat != null && currentLon != null) {
-            fetchWeatherData(currentLat, currentLon);
+        const isFresh = !lastStatusError && weatherData && lastWeatherUpdate
+            && (Date.now() - lastWeatherUpdate.getTime() < ONLINE_REFRESH_MIN_AGE_MS);
+        if (!isFresh && currentLat != null && currentLon != null) {
+            fetchWeatherData(currentLat, currentLon, { cityName: currentCity, force: true });
         }
     });
 }
@@ -437,35 +589,235 @@ function normalizeSearchQuery(query) {
     return query;
 }
 
-async function searchCity(cityName) {
+function setBoundedCacheEntry(cacheMap, key, value) {
+    if (cacheMap.size >= MAX_MEMORY_CACHE_ENTRIES && !cacheMap.has(key)) {
+        const oldestKey = cacheMap.keys().next().value;
+        if (oldestKey !== undefined) cacheMap.delete(oldestKey);
+    }
+    cacheMap.set(key, value);
+}
+
+function getFreshCacheEntry(cacheMap, key, ttlMs) {
+    const entry = cacheMap.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.cachedAt > ttlMs) {
+        cacheMap.delete(key);
+        return null;
+    }
+    return entry.value;
+}
+
+async function searchCity(cityName, options = {}) {
     // Normalize the search query
     const normalizedQuery = normalizeSearchQuery(cityName);
+    const cacheKey = normalizedQuery.toLowerCase();
+    if (!options.force) {
+        const cachedPlace = getFreshCacheEntry(geocodeMemoryCache, cacheKey, GEOCODE_CACHE_TTL_MS);
+        if (cachedPlace) return cachedPlace;
+    }
 
+    let place;
     try {
-        return await apiClient.geocodeCity(normalizedQuery);
+        place = await apiClient.geocodeCity(normalizedQuery, options);
     } catch (error) {
         // Retry with just the city name when a "city, country" query found nothing
         const cityOnly = cityName.split(',')[0].trim();
         if (error.code === 'NOT_FOUND' && cityOnly && cityOnly.toLowerCase() !== normalizedQuery.toLowerCase()) {
-            return await apiClient.geocodeCity(cityOnly);
+            place = await apiClient.geocodeCity(cityOnly, options);
+        } else {
+            throw error;
         }
-        throw error;
+    }
+
+    setBoundedCacheEntry(geocodeMemoryCache, cacheKey, { cachedAt: Date.now(), value: place });
+    return place;
+}
+
+function startWeatherRequest() {
+    activeWeatherRequestId += 1;
+    if (activeWeatherController) {
+        activeWeatherController.abort();
+    }
+    activeWeatherController = typeof AbortController === 'function' ? new AbortController() : null;
+    return {
+        requestId: activeWeatherRequestId,
+        signal: activeWeatherController ? activeWeatherController.signal : undefined
+    };
+}
+
+function sanitizeCurrentWeatherForCache(data) {
+    if (!data || typeof data !== 'object') return null;
+    return {
+        name: typeof data.name === 'string' ? data.name : '',
+        sys: {
+            country: data.sys?.country || '',
+            sunrise: Number(data.sys?.sunrise),
+            sunset: Number(data.sys?.sunset)
+        },
+        main: {
+            temp: Number(data.main?.temp),
+            feels_like: Number(data.main?.feels_like),
+            humidity: Number(data.main?.humidity),
+            pressure: Number(data.main?.pressure)
+        },
+        wind: {
+            speed: Number(data.wind?.speed)
+        },
+        visibility: Number(data.visibility),
+        clouds: {
+            all: Number(data.clouds?.all)
+        },
+        weather: Array.isArray(data.weather) && data.weather[0]
+            ? [{
+                id: data.weather[0].id,
+                main: String(data.weather[0].main || ''),
+                description: String(data.weather[0].description || ''),
+                icon: String(data.weather[0].icon || '01d')
+            }]
+            : []
+    };
+}
+
+function sanitizeForecastForCache(data) {
+    if (!data || !Array.isArray(data.list)) return null;
+    return {
+        list: data.list.map(item => ({
+            dt: Number(item.dt),
+            pop: Number.isFinite(Number(item.pop)) ? Number(item.pop) : undefined,
+            main: {
+                temp: Number(item.main?.temp)
+            },
+            weather: Array.isArray(item.weather) && item.weather[0]
+                ? [{
+                    id: item.weather[0].id,
+                    main: String(item.weather[0].main || ''),
+                    description: String(item.weather[0].description || ''),
+                    icon: String(item.weather[0].icon || '01d')
+                }]
+                : []
+        }))
+    };
+}
+
+function saveLastWeatherCache() {
+    if (!weatherData || !forecastData || !lastWeatherUpdate) return;
+    try {
+        const sanitizedCurrent = sanitizeCurrentWeatherForCache(weatherData);
+        const sanitizedForecast = sanitizeForecastForCache(forecastData);
+        if (!sanitizedCurrent || !sanitizedForecast) return;
+
+        // Store only public display weather data—never auth state, tokens, or API credentials.
+        const payload = {
+            city: currentCity,
+            lat: currentLat,
+            lon: currentLon,
+            updatedAt: lastWeatherUpdate.toISOString(),
+            current: sanitizedCurrent,
+            forecast: sanitizedForecast
+        };
+        localStorage.setItem(WEATHER_CACHE_STORAGE_KEY, JSON.stringify(payload));
+    } catch (error) {
+        console.warn('Unable to persist last weather forecast:', error);
     }
 }
 
-async function fetchWeatherData(lat, lon) {
+function restoreLastWeatherCache() {
+    try {
+        const raw = localStorage.getItem(WEATHER_CACHE_STORAGE_KEY);
+        if (!raw) return false;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return false;
+
+        const current = apiClient.validateCurrentWeather(parsed.current);
+        const forecast = apiClient.validateForecast(parsed.forecast);
+        const updatedAt = parsed.updatedAt ? new Date(parsed.updatedAt) : null;
+        if (!updatedAt || Number.isNaN(updatedAt.getTime())) return false;
+
+        weatherData = current;
+        forecastData = forecast;
+        lastWeatherUpdate = updatedAt;
+        if (typeof parsed.city === 'string' && parsed.city.trim()) currentCity = parsed.city;
+        if (Number.isFinite(Number(parsed.lat))) currentLat = Number(parsed.lat);
+        if (Number.isFinite(Number(parsed.lon))) currentLon = Number(parsed.lon);
+
+        updateCurrentWeather();
+        updateHourlyForecast();
+        updateWeeklyForecast();
+        updateMonthlyCalendar();
+        updateAIPrediction();
+
+        const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+        renderDataStatus({ code: isOfflineNow ? 'OFFLINE' : 'STALE_DATA' });
+        return true;
+    } catch (error) {
+        try {
+            localStorage.removeItem(WEATHER_CACHE_STORAGE_KEY);
+        } catch (storageError) {
+            // Ignore storage cleanup failure.
+        }
+        return false;
+    }
+}
+
+async function fetchWeatherData(lat, lon, options = {}) {
+    const hasOwnRequest = Number.isInteger(options.requestId);
+    const apiLang = typeof getOwmLangCode === 'function' ? getOwmLangCode(currentLang) : currentLang;
+    const weatherCacheKey = `${Number(lat).toFixed(3)},${Number(lon).toFixed(3)}:${apiLang}`;
+
+    if (!options.force && !lastStatusError) {
+        const cachedBundle = getFreshCacheEntry(weatherMemoryCache, weatherCacheKey, WEATHER_CACHE_TTL_MS);
+        if (cachedBundle) {
+            currentLat = lat;
+            currentLon = lon;
+            if (typeof options.cityName === 'string' && options.cityName.trim()) {
+                currentCity = options.cityName.trim();
+            } else if (typeof cachedBundle.current.name === 'string' && cachedBundle.current.name.trim()) {
+                currentCity = cachedBundle.current.name.trim();
+            }
+            weatherData = cachedBundle.current;
+            forecastData = cachedBundle.forecast;
+            lastWeatherUpdate = new Date(cachedBundle.fetchedAt);
+            updateCurrentWeather();
+            updateHourlyForecast();
+            updateWeeklyForecast();
+            updateMonthlyCalendar();
+            updateAIPrediction();
+            hideDataStatus();
+            return true;
+        }
+    }
+
+    const requestContext = hasOwnRequest
+        ? { requestId: options.requestId, signal: options.signal }
+        : startWeatherRequest();
+    const { requestId, signal } = requestContext;
+
     showLoading();
 
     try {
-        // Get OWM API language code (some languages like Tamil are not supported)
-        const apiLang = typeof getOwmLangCode === 'function' ? getOwmLangCode(currentLang) : currentLang;
-
         // Both payloads are fetched and validated before any state is replaced,
-        // so a failed refresh never destroys the last valid weather data.
-        const { current, forecast } = await apiClient.getWeatherBundle(lat, lon, { lang: apiLang });
+        // so a failed or superseded refresh never destroys the last valid weather data.
+        const { current, forecast } = await apiClient.getWeatherBundle(lat, lon, { lang: apiLang, signal });
+        if (requestId !== activeWeatherRequestId || (signal && signal.aborted)) return false;
+
+        const fetchedAt = Date.now();
+        setBoundedCacheEntry(weatherMemoryCache, weatherCacheKey, {
+            cachedAt: fetchedAt,
+            value: { current, forecast, fetchedAt }
+        });
+
+        currentLat = lat;
+        currentLon = lon;
+        if (typeof options.cityName === 'string' && options.cityName.trim()) {
+            currentCity = options.cityName.trim();
+        } else if (typeof current.name === 'string' && current.name.trim()) {
+            currentCity = current.name.trim();
+        }
+
         weatherData = current;
         forecastData = forecast;
-        lastWeatherUpdate = new Date();
+        lastWeatherUpdate = new Date(fetchedAt);
+        saveLastWeatherCache();
 
         // Update UI
         updateCurrentWeather();
@@ -477,6 +829,9 @@ async function fetchWeatherData(lat, lon) {
         hideDataStatus();
         return true;
     } catch (error) {
+        if (requestId !== activeWeatherRequestId || error.code === 'ABORTED' || (signal && signal.aborted)) {
+            return false;
+        }
         console.error('Weather refresh failed:', error.code || error);
         showToast(apiClient.getErrorMessage(error, currentLang), 'error');
         renderDataStatus(error);
@@ -485,7 +840,7 @@ async function fetchWeatherData(lat, lon) {
         }
         return false;
     } finally {
-        hideLoading();
+        if (requestId === activeWeatherRequestId) hideLoading();
     }
 }
 
@@ -497,29 +852,46 @@ function renderDataStatus(error) {
     const banner = elements.dataStatusBanner;
     if (!banner) return;
 
-    // Without previously loaded data there is nothing to mark as stale.
+    lastStatusError = error || null;
+    const offline = (error && error.code === 'OFFLINE')
+        || (typeof navigator !== 'undefined' && navigator.onLine === false);
+
     if (!weatherData) {
-        banner.hidden = true;
+        if (offline || (error && error.code)) {
+            banner.dataset.status = 'unavailable';
+            banner.textContent = apiClient.getErrorMessage(
+                error && error.code ? error : { code: 'OFFLINE' },
+                currentLang
+            );
+            banner.hidden = false;
+        } else {
+            banner.hidden = true;
+        }
         return;
     }
 
-    const offline = error && error.code === 'OFFLINE'
-        || (typeof navigator !== 'undefined' && navigator.onLine === false);
+    const time = lastWeatherUpdate
+        ? lastWeatherUpdate.toLocaleTimeString(getLangCode(), { hour: '2-digit', minute: '2-digit' })
+        : '';
 
     if (offline) {
-        banner.textContent = apiClient.getLocalizedMessage('OFFLINE_DATA', currentLang);
+        banner.dataset.status = 'offline';
+        const offlineText = apiClient.getLocalizedMessage('OFFLINE_DATA', currentLang);
+        banner.textContent = time ? `${offlineText} (${time})` : offlineText;
     } else {
-        const time = lastWeatherUpdate
-            ? lastWeatherUpdate.toLocaleTimeString(getLangCode(), { hour: '2-digit', minute: '2-digit' })
-            : '';
+        banner.dataset.status = 'stale';
         banner.textContent = apiClient.getLocalizedMessage('STALE_DATA', currentLang, { time });
     }
     banner.hidden = false;
 }
 
 function hideDataStatus() {
+    lastStatusError = null;
     const banner = elements.dataStatusBanner;
-    if (banner) banner.hidden = true;
+    if (banner) {
+        banner.hidden = true;
+        delete banner.dataset.status;
+    }
 }
 
 function markWeatherUnavailable() {
@@ -528,6 +900,12 @@ function markWeatherUnavailable() {
     elements.cityName.textContent = displayCity;
     elements.currentTemp.textContent = '--°';
     elements.weatherDescription.textContent = '--';
+    if (elements.weatherTrends) {
+        elements.weatherTrends.textContent = apiClient.getLocalizedMessage(
+            typeof navigator !== 'undefined' && navigator.onLine === false ? 'OFFLINE' : 'NETWORK_ERROR',
+            currentLang
+        );
+    }
 }
 
 // ==========================================
@@ -559,6 +937,10 @@ function updateCurrentWeather() {
     
     // Weather icon
     const iconCode = weatherData.weather[0].icon;
+    elements.weatherIcon.onerror = () => {
+        elements.weatherIcon.onerror = null;
+        elements.weatherIcon.src = OFFLINE_WEATHER_ICON_FALLBACK;
+    };
     elements.weatherIcon.src = `https://openweathermap.org/img/wn/${iconCode}@4x.png`;
     elements.weatherIcon.alt = weatherData.weather[0].description;
     
@@ -610,10 +992,13 @@ function updateHourlyForecast() {
         }
         
         const hourlyItem = document.createElement('div');
+        const hourLabel = isNow ? t.now : time.toLocaleTimeString(getLangCode(), { hour: '2-digit', minute: '2-digit' });
         hourlyItem.className = `hourly-item ${isNow ? 'now' : ''}`;
+        hourlyItem.setAttribute('role', 'listitem');
+        hourlyItem.setAttribute('aria-label', `${hourLabel}: ${hourlyDesc}, ${Math.round(item.main.temp)}°`);
         hourlyItem.innerHTML = `
-            <div class="hourly-time">${isNow ? t.now : time.toLocaleTimeString(getLangCode(), { hour: '2-digit', minute: '2-digit' })}</div>
-            <img class="hourly-icon" src="https://openweathermap.org/img/wn/${item.weather[0].icon}@2x.png" alt="${hourlyDesc}">
+            <div class="hourly-time">${hourLabel}</div>
+            <img class="hourly-icon" src="https://openweathermap.org/img/wn/${item.weather[0].icon}@2x.png" alt="${hourlyDesc}" width="40" height="40" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='${OFFLINE_WEATHER_ICON_FALLBACK}'">
             <div class="hourly-temp">${Math.round(item.main.temp)}°</div>
         `;
         elements.hourlyForecast.appendChild(hourlyItem);
@@ -646,8 +1031,7 @@ function updateWeeklyForecast() {
     // Get unique days
     const days = Object.values(dailyData).slice(0, 7);
     const dayNames = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-    const shortDayNames = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
-    
+
     days.forEach((day, index) => {
         const maxTemp = Math.round(Math.max(...day.temps));
         const minTemp = Math.round(Math.min(...day.temps));
@@ -660,7 +1044,6 @@ function updateWeeklyForecast() {
         const mainIcon = Object.keys(iconCounts).reduce((a, b) => iconCounts[a] > iconCounts[b] ? a : b);
         
         const dayName = index === 0 ? t.today : t[dayNames[day.date.getDay()]];
-        const shortDay = t[shortDayNames[day.date.getDay()]];
         
         // Translate weather description for unsupported languages
         let forecastDesc = day.descriptions[0];
@@ -670,10 +1053,12 @@ function updateWeeklyForecast() {
         
         const card = document.createElement('div');
         card.className = `forecast-card ${index === 0 ? 'today' : ''}`;
+        card.setAttribute('role', 'listitem');
+        card.setAttribute('aria-label', `${dayName}: ${forecastDesc}, high ${maxTemp}°, low ${minTemp}°`);
         card.innerHTML = `
             <div class="forecast-day">${dayName}</div>
             <div class="forecast-date">${day.date.getDate()}/${day.date.getMonth() + 1}</div>
-            <img class="forecast-icon" src="https://openweathermap.org/img/wn/${mainIcon}@2x.png" alt="Weather">
+            <img class="forecast-icon" src="https://openweathermap.org/img/wn/${mainIcon}@2x.png" alt="${forecastDesc}" width="50" height="50" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='${OFFLINE_WEATHER_ICON_FALLBACK}'">
             <div class="forecast-temp">
                 <span class="temp-high">${maxTemp}°</span>
                 <span class="temp-low">${minTemp}°</span>
@@ -716,20 +1101,19 @@ function updateMonthlyCalendar() {
         elements.monthlyCalendar.appendChild(emptyDay);
     }
     
-    // Generate weather data for the month (simulated for past/future dates)
+    // Monthly calendar does not have forecast data for past/future dates.
+    // Show day numbers only; weather data is unavailable for non-current dates.
     for (let day = 1; day <= daysInMonth; day++) {
         const date = new Date(currentYear, currentMonth, day);
         const isToday = date.toDateString() === today.toDateString();
         
-        // Generate simulated weather for the month
-        const simulatedWeather = generateSimulatedWeather(date);
-        
         const dayCell = document.createElement('div');
         dayCell.className = `calendar-day ${isToday ? 'today' : ''}`;
+        dayCell.setAttribute('aria-label', `${date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}`);
         dayCell.innerHTML = `
             <div class="day-number">${day}</div>
-            <img class="day-icon" src="https://openweathermap.org/img/wn/${simulatedWeather.icon}@2x.png" alt="Weather">
-            <div class="day-temp">${simulatedWeather.high}°/${simulatedWeather.low}°</div>
+            <img class="day-icon" alt="Weather data unavailable" aria-hidden="true" loading="lazy" decoding="async">
+            <div class="day-temp">--°</div>
         `;
         elements.monthlyCalendar.appendChild(dayCell);
     }
@@ -739,61 +1123,12 @@ function updateMonthlyCalendar() {
 }
 
 function updateMonthlySummary() {
-    // Generate simulated monthly stats
-    const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
-    let totalHigh = 0, totalLow = 0, rainy = 0, sunny = 0;
-    
-    for (let day = 1; day <= daysInMonth; day++) {
-        const date = new Date(currentYear, currentMonth, day);
-        const weather = generateSimulatedWeather(date);
-        totalHigh += weather.high;
-        totalLow += weather.low;
-        if (weather.isRainy) rainy++;
-        if (weather.isSunny) sunny++;
-    }
-    
-    elements.avgHighTemp.textContent = `${Math.round(totalHigh / daysInMonth)}°C`;
-    elements.avgLowTemp.textContent = `${Math.round(totalLow / daysInMonth)}°C`;
-    elements.rainyDays.textContent = rainy;
-    elements.sunnyDays.textContent = sunny;
-}
-
-function generateSimulatedWeather(date) {
-    // Generate weather based on month and location
-    const month = date.getMonth();
-    const baseTemp = weatherData ? weatherData.main.temp : 20;
-    
-    // Seasonal adjustment
-    const seasonalOffset = Math.sin((month - 6) * Math.PI / 6) * 10;
-    
-    // Random variation
-    const randomHigh = baseTemp + seasonalOffset + (Math.random() * 6 - 3);
-    const randomLow = randomHigh - 5 - Math.random() * 5;
-    
-    // Weather conditions
-    const conditions = ['01d', '02d', '03d', '04d', '09d', '10d', '11d', '13d'];
-    const weights = [0.3, 0.2, 0.15, 0.1, 0.1, 0.08, 0.05, 0.02];
-    
-    // Adjust for season
-    let icon;
-    const rand = Math.random();
-    let cumulative = 0;
-    for (let i = 0; i < conditions.length; i++) {
-        cumulative += weights[i];
-        if (rand < cumulative) {
-            icon = conditions[i];
-            break;
-        }
-    }
-    icon = icon || '01d';
-    
-    return {
-        high: Math.round(randomHigh),
-        low: Math.round(randomLow),
-        icon: icon,
-        isRainy: ['09d', '10d', '11d'].includes(icon),
-        isSunny: ['01d', '02d'].includes(icon)
-    };
+    // Monthly summary does not have forecast data for past/future dates.
+    // Show unavailable state instead of simulated statistics.
+    elements.avgHighTemp.textContent = '--°';
+    elements.avgLowTemp.textContent = '--°';
+    elements.rainyDays.textContent = '--';
+    elements.sunnyDays.textContent = '--';
 }
 
 function navigateMonth(direction) {
@@ -880,6 +1215,14 @@ function generateExtendedForecast() {
 
         const iconEl = document.createElement('img');
         iconEl.className = 'ext-icon';
+        iconEl.width = 40;
+        iconEl.height = 40;
+        iconEl.loading = 'lazy';
+        iconEl.decoding = 'async';
+        iconEl.onerror = () => {
+            iconEl.onerror = null;
+            iconEl.src = OFFLINE_WEATHER_ICON_FALLBACK;
+        };
         iconEl.src = `https://openweathermap.org/img/wn/${day.icon}@2x.png`;
         iconEl.alt = day.description || 'Forecast';
 
@@ -1013,20 +1356,30 @@ function generateRecommendations() {
 async function handleSearch() {
     const query = elements.citySearch.value.trim();
     if (!query) return;
-    
+
+    clearTimeout(searchDebounceTimer);
     hideSuggestions();
 
+    const normalizedKey = query.toLowerCase();
+    if (activeSearchQuery && activeSearchQuery === normalizedKey && activeWeatherController && !activeWeatherController.signal.aborted) {
+        return;
+    }
+    activeSearchQuery = normalizedKey;
+
+    const { requestId, signal } = startWeatherRequest();
     elements.searchBtn.disabled = true;
     showLoading();
     try {
-        const location = await searchCity(query);
-        const refreshed = await fetchWeatherData(location.lat, location.lon);
-        if (!refreshed) return;
+        const location = await searchCity(query, { signal });
+        if (requestId !== activeWeatherRequestId || (signal && signal.aborted)) return;
 
-        currentLat = location.lat;
-        currentLon = location.lon;
-        currentCity = location.name;
-        
+        const refreshed = await fetchWeatherData(location.lat, location.lon, {
+            requestId,
+            signal,
+            cityName: location.name
+        });
+        if (!refreshed || requestId !== activeWeatherRequestId) return;
+
         // Save to recent searches
         saveRecentSearch({
             name: location.name,
@@ -1034,15 +1387,16 @@ async function handleSearch() {
             lat: location.lat,
             lon: location.lon
         });
-        updateCurrentWeather();
     } catch (error) {
+        if (requestId !== activeWeatherRequestId || error.code === 'ABORTED' || (signal && signal.aborted)) return;
         console.error('City search failed:', error.code || error);
         showToast(apiClient.getErrorMessage(error, currentLang), 'error');
     } finally {
+        if (requestId === activeWeatherRequestId) activeSearchQuery = '';
         // The search control is always re-enabled so a failed request
         // can never leave the UI permanently disabled.
-        elements.searchBtn.disabled = false;
-        hideLoading();
+        if (requestId === activeWeatherRequestId) elements.searchBtn.disabled = false;
+        if (requestId === activeWeatherRequestId) hideLoading();
     }
 }
 
@@ -1052,9 +1406,12 @@ async function handleSearch() {
 
 function handleSearchInput(e) {
     const query = e.target.value.trim();
-    
+    clearTimeout(searchDebounceTimer);
+
     if (query.length >= 2) {
-        showSuggestions(query);
+        searchDebounceTimer = setTimeout(() => {
+            showSuggestions(query);
+        }, SEARCH_DEBOUNCE_MS);
     } else if (query.length === 0 && recentSearches.length > 0) {
         showSuggestions('');
     } else {
@@ -1063,33 +1420,35 @@ function handleSearchInput(e) {
 }
 
 function handleSearchKeydown(e) {
-    if (!elements.suggestionsContainer.classList.contains('active')) return;
-    
+    const isSuggestionsOpen = elements.suggestionsContainer.classList.contains('active');
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        if (isSuggestionsOpen && highlightedSuggestionIndex >= 0 && currentSuggestions[highlightedSuggestionIndex]) {
+            selectSuggestion(currentSuggestions[highlightedSuggestionIndex]);
+        } else {
+            hideSuggestions();
+            handleSearch();
+        }
+        return;
+    }
+
+    if (!isSuggestionsOpen) return;
+
     const items = elements.suggestionsList.querySelectorAll('.suggestion-item');
-    
+
     switch (e.key) {
         case 'ArrowDown':
             e.preventDefault();
             highlightedSuggestionIndex = Math.min(highlightedSuggestionIndex + 1, items.length - 1);
             updateHighlight(items);
             break;
-            
+
         case 'ArrowUp':
             e.preventDefault();
             highlightedSuggestionIndex = Math.max(highlightedSuggestionIndex - 1, 0);
             updateHighlight(items);
             break;
-            
-        case 'Enter':
-            e.preventDefault();
-            if (highlightedSuggestionIndex >= 0 && currentSuggestions[highlightedSuggestionIndex]) {
-                selectSuggestion(currentSuggestions[highlightedSuggestionIndex]);
-            } else {
-                hideSuggestions();
-                handleSearch();
-            }
-            break;
-            
+
         case 'Escape':
             hideSuggestions();
             break;
@@ -1107,8 +1466,17 @@ function updateHighlight(items) {
     });
 }
 
-function showSuggestions(query) {
-    const results = searchCities(query);
+async function showSuggestions(query) {
+    if (query.length >= 2 && typeof searchCities !== 'function') {
+        try {
+            await ensureCitiesLoaded();
+        } catch (error) {
+            return;
+        }
+        if (elements.citySearch.value.trim() !== query) return;
+    }
+
+    const results = typeof searchCities === 'function' ? searchCities(query) : [];
     currentSuggestions = results;
     highlightedSuggestionIndex = -1;
     
@@ -1293,13 +1661,7 @@ function addRecentSearchHandlers() {
             if (recentCity) {
                 elements.citySearch.value = recentCity.name;
                 hideSuggestions();
-                const refreshed = await fetchWeatherData(recentCity.lat, recentCity.lon);
-                if (refreshed) {
-                    currentLat = recentCity.lat;
-                    currentLon = recentCity.lon;
-                    currentCity = recentCity.name;
-                    updateCurrentWeather();
-                }
+                await fetchWeatherData(recentCity.lat, recentCity.lon, { cityName: recentCity.name });
             }
         });
     });
@@ -1322,14 +1684,11 @@ function getUserLocation() {
                 const longitude = position.coords.longitude;
                 const refreshed = await fetchWeatherData(latitude, longitude);
                 if (refreshed) {
-                    currentLat = latitude;
-                    currentLon = longitude;
                     showToast(translations[currentLang].successLocation, 'success');
                 }
             },
             (error) => {
                 // Silently fail - user can search manually
-                console.log('Location access denied or unavailable');
             },
             { timeout: 10000 }
         );
@@ -1343,7 +1702,6 @@ function getUserLocation() {
 // app.js wires UI events to VoiceController and manages visual states.
 
 let voiceController = null;
-let voicePendingChat = false; // true when voice input should feed the chat
 
 function initVoiceController() {
     if (voiceController) return true;
@@ -1452,7 +1810,6 @@ function startVoiceSearch() {
         showToast(translations[currentLang].voiceNotSupported, 'warning');
         return;
     }
-    voicePendingChat = false;
     elements.voiceTranscript.textContent = '';
     elements.voiceOverlay.classList.add('active');
     setVoiceListening(true);
@@ -1478,7 +1835,6 @@ function startVoiceChat() {
         showToast(translations[currentLang].voiceNotSupported, 'warning');
         return;
     }
-    voicePendingChat = true;
     elements.voiceTranscript.textContent = '';
     elements.voiceOverlay.classList.add('active');
     setVoiceListening(true);
@@ -1521,12 +1877,6 @@ function speakMessage(button) {
     voiceController.speak(text);
 }
 
-function speakText(text) {
-    if (!initVoiceController()) return;
-    if (!text) return;
-    voiceController.speak(text);
-}
-
 function toggleVoiceMode() {
     if (!initVoiceController()) {
         showToast(translations[currentLang].voiceNotSupported, 'warning');
@@ -1534,6 +1884,7 @@ function toggleVoiceMode() {
     }
     voiceMode = !voiceMode;
     elements.voiceModeBtn.classList.toggle('active', voiceMode);
+    elements.voiceModeBtn.setAttribute('aria-pressed', voiceMode);
     
     if (voiceMode) {
         showToast(translations[currentLang].voiceModeEnabled || 'Voice mode enabled - I will speak responses', 'info');
@@ -1552,12 +1903,26 @@ function speakCurrentChatResponse(text) {
 // ==========================================
 
 function toggleChatbot() {
+    const isOpen = !elements.chatbotWindow.classList.contains('active');
     elements.chatbotWindow.classList.toggle('active');
+    elements.chatbotToggle.setAttribute('aria-expanded', isOpen);
     elements.chatBadge.style.display = 'none';
+    
+    // Focus chat input when opening
+    if (isOpen) {
+        elements.chatInput.focus();
+    }
 }
 
 function closeChatbot() {
     elements.chatbotWindow.classList.remove('active');
+    elements.chatbotToggle.setAttribute('aria-expanded', 'false');
+}
+
+function setQuickQuestionsDisabled(disabled) {
+    document.querySelectorAll('.quick-q').forEach(btn => {
+        btn.disabled = disabled;
+    });
 }
 
 async function sendChatMessage() {
@@ -1578,18 +1943,23 @@ async function sendChatMessage() {
     chatRequestInProgress = true;
     elements.sendChatBtn.disabled = true;
     elements.chatInput.disabled = true;
+    setQuickQuestionsDisabled(true);
+    chatAbortController = typeof AbortController === 'function' ? new AbortController() : null;
     const loadingMessage = addChatMessage('Thinking', 'bot', true);
 
     try {
         const answer = await apiClient.getChatAnswer({
             message,
             weatherContext: formatWeatherContext()
+        }, {
+            signal: chatAbortController ? chatAbortController.signal : undefined
         });
 
         loadingMessage.remove();
         addChatMessage(answer, 'bot');
         if (voiceMode) speakCurrentChatResponse(answer);
     } catch (error) {
+        if (error.code === 'ABORTED') return;
         console.error('Chat request failed:', error.code || error);
         loadingMessage.remove();
         addChatMessage(apiClient.getErrorMessage(error, currentLang), 'bot');
@@ -1597,8 +1967,10 @@ async function sendChatMessage() {
         // The chat controls are always re-enabled so a failed request
         // can never leave the UI permanently disabled.
         chatRequestInProgress = false;
+        chatAbortController = null;
         elements.sendChatBtn.disabled = false;
         elements.chatInput.disabled = false;
+        setQuickQuestionsDisabled(false);
         elements.chatInput.focus();
     }
 }
@@ -1626,7 +1998,9 @@ function formatWeatherContext() {
 function addChatMessage(message, type, isLoading = false) {
     const messageEl = document.createElement('div');
     messageEl.className = `chat-message ${type}-message${isLoading ? ' loading-message' : ''}`;
-    messageEl.innerHTML = `<div class="message-avatar"><i class="fas fa-${type === 'bot' ? 'robot' : 'user'}"></i></div>`;
+    messageEl.setAttribute('role', type === 'user' ? 'listitem' : 'listitem');
+    messageEl.setAttribute('aria-label', `${type === 'user' ? 'You' : 'Weather Assistant'}: ${message}`);
+    messageEl.innerHTML = `<div class="message-avatar"><i class="fas fa-${type === 'bot' ? 'robot' : 'user'}" aria-hidden="true"></i></div>`;
 
     const content = document.createElement('div');
     content.className = 'message-content';
@@ -1638,7 +2012,8 @@ function addChatMessage(message, type, isLoading = false) {
         const speakButton = document.createElement('button');
         speakButton.className = 'speak-btn';
         speakButton.title = 'Read aloud';
-        speakButton.innerHTML = '<i class="fas fa-volume-up"></i>';
+        speakButton.setAttribute('aria-label', 'Read message aloud');
+        speakButton.innerHTML = '<i class="fas fa-volume-up" aria-hidden="true"></i>';
         speakButton.addEventListener('click', () => speakMessage(speakButton));
         content.appendChild(speakButton);
     }
@@ -1656,6 +2031,9 @@ function addChatMessage(message, type, isLoading = false) {
 function getLangCode() {
     if (typeof VoiceModule !== 'undefined' && VoiceModule) {
         return VoiceModule.getSpeechLocale(currentLang);
+    }
+    if (typeof speechLangCodes !== 'undefined' && speechLangCodes[currentLang]) {
+        return speechLangCodes[currentLang];
     }
     return 'en-US';
 }
@@ -1716,6 +2094,34 @@ function showToast(message, type = 'info') {
         toast.style.transform = 'translateX(100px)';
         setTimeout(() => toast.remove(), 300);
     }, 4000);
+}
+
+/**
+ * Announce a message to screen readers via an aria-live region.
+ * Falls back to creating a temporary live region if none exists.
+ */
+function announceToScreenReader(message, politeness = 'polite') {
+    if (!message) return;
+    // Use the toast container as an aria-live region (already has aria-live="polite")
+    const container = elements.toastContainer;
+    if (container) {
+        container.setAttribute('aria-live', politeness);
+        container.setAttribute('aria-atomic', 'true');
+    }
+    // Create a temporary hidden element for the announcement
+    const live = document.createElement('div');
+    live.setAttribute('aria-live', politeness);
+    live.setAttribute('aria-atomic', 'true');
+    live.style.position = 'absolute';
+    live.style.left = '-10000px';
+    live.style.width = '1px';
+    live.style.height = '1px';
+    live.style.overflow = 'hidden';
+    live.textContent = message;
+    document.body.appendChild(live);
+    setTimeout(() => {
+        if (live.parentNode) live.parentNode.removeChild(live);
+    }, 1000);
 }
 
 // Make speakMessage globally available

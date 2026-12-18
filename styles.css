@@ -550,6 +550,16 @@ body::after {
     line-height: 1.4;
 }
 
+.data-status-banner[data-status="offline"] {
+    border-color: var(--info, #0288d1);
+    background: rgba(2, 136, 209, 0.14);
+}
+
+.data-status-banner[data-status="unavailable"] {
+    border-color: var(--danger);
+    background: rgba(229, 57, 53, 0.12);
+}
+
 .data-status-banner[hidden] {
     display: none;
 }
@@ -563,6 +573,7 @@ body::after {
 .weather-icon-large {
     width: 100px;
     height: 100px;
+    flex-shrink: 0;
     filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.2));
 }
 
@@ -677,6 +688,7 @@ body::after {
     grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
     gap: var(--spacing-md);
     min-width: 0;
+    min-height: 196px;
 }
 
 .forecast-card {
@@ -756,6 +768,7 @@ body::after {
     scrollbar-width: thin;
     scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
     max-width: 100%;
+    min-height: 146px;
 }
 
 .hourly-scroll::-webkit-scrollbar {
@@ -835,6 +848,7 @@ body::after {
     gap: 4px;
     margin-bottom: var(--spacing-lg);
     max-width: 100%;
+    min-height: 360px;
 }
 
 .calendar-header {
@@ -1048,6 +1062,7 @@ body::after {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
     gap: var(--spacing-sm);
+    min-height: 104px;
 }
 
 .extended-day {
@@ -1614,6 +1629,15 @@ body::after {
     position: relative;
 }
 
+.user-profile-section:hover::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: -1rem;
+    right: 0;
+    height: var(--spacing-sm);
+}
+
 .user-avatar {
     font-size: 1.5rem;
 }
@@ -1631,7 +1655,7 @@ body::after {
     opacity: 0;
     visibility: hidden;
     transform: translateY(-10px);
-    transition: all var(--transition-fast);
+    transition: opacity var(--transition-fast), transform var(--transition-fast);
     z-index: 1001;
     overflow: hidden;
 }
@@ -2215,12 +2239,13 @@ body::after {
 .toast.warning { border-left: 4px solid var(--warning); }
 .toast.info { border-left: 4px solid var(--info); }
 
-/* PWA install prompt */
-.install-prompt {
+/* PWA install prompt & update banner */
+.install-prompt,
+.sw-update-banner {
     position: fixed;
-    right: var(--spacing-lg);
+    left: var(--spacing-lg);
     bottom: var(--spacing-lg);
-    z-index: 200;
+    z-index: 1500;
     display: flex;
     align-items: center;
     gap: var(--spacing-md);
@@ -2233,21 +2258,53 @@ body::after {
     box-shadow: 0 12px 32px var(--shadow-strong);
 }
 
-.install-prompt[hidden] { display: none; }
-.install-prompt-content { flex: 1; }
-.install-prompt-title { display: block; margin-bottom: 0.15rem; font-weight: 600; }
-.install-prompt-copy { color: var(--text-muted); font-size: 0.85rem; }
-.install-prompt-actions { display: flex; align-items: center; gap: var(--spacing-sm); }
+.sw-update-banner {
+    border-left: 4px solid var(--accent-primary);
+    z-index: 1600;
+}
+
+.install-prompt[hidden],
+.sw-update-banner[hidden] { display: none; }
+.install-prompt-content,
+.sw-update-content { flex: 1; min-width: 0; }
+.install-prompt-title,
+.sw-update-title { display: block; margin-bottom: 0.15rem; font-weight: 600; }
+.install-prompt-copy,
+.sw-update-copy { color: var(--text-muted); font-size: 0.85rem; }
+.install-prompt-actions,
+.sw-update-actions { display: flex; align-items: center; gap: var(--spacing-sm); flex-shrink: 0; }
 .install-prompt-install,
-.install-prompt-dismiss {
+.install-prompt-dismiss,
+.sw-update-apply,
+.sw-update-dismiss {
     border: 0;
     border-radius: var(--radius-sm);
     cursor: pointer;
     font: inherit;
-    padding: 0.55rem 0.8rem;
+    min-height: 44px;
+    padding: 0.55rem 0.9rem;
 }
-.install-prompt-install { color: white; background: var(--accent-primary); font-weight: 600; }
-.install-prompt-dismiss { color: var(--text-muted); background: transparent; }
+.install-prompt-install,
+.sw-update-apply { color: white; background: var(--accent-primary); font-weight: 600; }
+.install-prompt-dismiss,
+.sw-update-dismiss { color: var(--text-muted); background: transparent; }
+
+@media (max-width: 768px) {
+    .install-prompt,
+    .sw-update-banner {
+        left: var(--spacing-md);
+        right: var(--spacing-md);
+        bottom: calc(var(--spacing-md) + 72px + env(safe-area-inset-bottom, 0px));
+        max-width: none;
+        flex-wrap: wrap;
+    }
+
+    .install-prompt-actions,
+    .sw-update-actions {
+        width: 100%;
+        justify-content: flex-end;
+    }
+}
 
 /* ========================================
    Footer
@@ -2422,6 +2479,38 @@ body::after {
     }
 }
 
+/* Skip to content link */
+.skip-link {
+    position: absolute;
+    top: -10000px;
+    left: 0;
+    z-index: 9999;
+    background: var(--accent-primary);
+    color: white;
+    padding: var(--spacing-sm) var(--spacing-md);
+    text-decoration: none;
+    border-radius: var(--radius-md);
+    font-weight: 600;
+}
+
+.skip-link:focus {
+    top: var(--spacing-md);
+    left: var(--spacing-md);
+}
+
+/* Visually hidden class for screen reader only content */
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
 /* Accessibility */
 @media (prefers-reduced-motion: reduce) {
     * {
@@ -2431,9 +2520,19 @@ body::after {
 }
 
 /* Focus styles for accessibility */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+a:focus-visible {
+    outline: 3px solid var(--accent-primary);
+    outline-offset: 3px;
+}
+
+/* Fallback for browsers that don't support focus-visible */
 button:focus,
 input:focus,
-select:focus {
+select:focus,
+a:focus {
     outline: 2px solid var(--accent-primary);
     outline-offset: 2px;
 }

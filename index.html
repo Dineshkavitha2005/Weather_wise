@@ -4,39 +4,64 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WeatherWise - AI-Powered Weather Forecast</title>
+    <meta name="theme-color" content="#0277bd">
+    <meta name="description" content="Current weather, forecasts, maps, and weather insights in one app.">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="WeatherWise">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="icons/icon-192.png" sizes="192x192" type="image/png">
+    <link rel="icon" href="icons/icon-192.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" sizes="180x180">
+    <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://openweathermap.org" crossorigin>
+    <link rel="dns-prefetch" href="https://cdnjs.cloudflare.com">
+    <link rel="dns-prefetch" href="https://unpkg.com">
     <link rel="stylesheet" href="styles.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <!-- Leaflet CSS for interactive maps -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <!-- Leaflet CSS for interactive maps (non-blocking; map is below the fold) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" media="print" onload="this.media='all'">
+    <noscript>
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+        <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    </noscript>
 </head>
 <body>
+    <!-- Skip to content -->
+    <a href="#main-content" class="skip-link">Skip to main content</a>
+
     <!-- Header -->
     <header class="header">
         <div class="logo">
-            <i class="fas fa-cloud-sun"></i>
+            <i class="fas fa-cloud-sun" aria-hidden="true"></i>
             <span data-translate="appName">WeatherWise</span>
         </div>
-        <nav class="nav-controls">
+        <nav class="nav-controls" aria-label="Main navigation">
             <div class="search-container">
                 <div class="search-input-wrapper">
-                    <input type="text" id="citySearch" data-translate-placeholder="searchPlaceholder" placeholder="Search city..." autocomplete="off">
-                    <div class="suggestions-container" id="suggestionsContainer">
+                    <label for="citySearch" class="visually-hidden" data-translate="searchLabel">Search city</label>
+                    <input type="text" id="citySearch" data-translate-placeholder="searchPlaceholder" placeholder="Search city..." autocomplete="off" aria-controls="suggestionsList">
+                    <div class="suggestions-container" id="suggestionsContainer" role="listbox" aria-label="City suggestions">
                         <ul class="suggestions-list" id="suggestionsList"></ul>
                     </div>
                 </div>
-                <button id="searchBtn" class="btn-icon" title="Search">
-                    <i class="fas fa-search"></i>
+                <button id="searchBtn" class="btn-icon" aria-label="Search">
+                    <i class="fas fa-search" aria-hidden="true"></i>
                 </button>
-                <button id="voiceSearchBtn" class="btn-icon" title="Voice Search">
-                    <i class="fas fa-microphone"></i>
+                <button id="voiceSearchBtn" class="btn-icon" aria-label="Voice Search">
+                    <i class="fas fa-microphone" aria-hidden="true"></i>
                 </button>
-                <button id="locationBtn" class="btn-icon" title="Use my location">
-                    <i class="fas fa-location-crosshairs"></i>
+                <button id="locationBtn" class="btn-icon" aria-label="Use my location">
+                    <i class="fas fa-location-crosshairs" aria-hidden="true"></i>
                 </button>
             </div>
             <div class="controls">
-                <select id="languageSelect" class="select-styled">
+                <label for="languageSelect" class="visually-hidden" data-translate="languageLabel">Language</label>
+                <select id="languageSelect" class="select-styled" aria-label="Select language">
                     <option value="en">English</option>
                     <option value="es">Español</option>
                     <option value="fr">Français</option>
@@ -48,30 +73,30 @@
                     <option value="pt">Português</option>
                     <option value="ja">日本語</option>
                 </select>
-                <button id="themeToggle" class="btn-icon" title="Toggle Theme">
-                    <i class="fas fa-moon"></i>
+                <button id="themeToggle" class="btn-icon" aria-label="Toggle Theme">
+                    <i class="fas fa-moon" aria-hidden="true"></i>
                 </button>
                 <!-- User Profile Section -->
                 <div class="user-profile-section" id="userProfileSection">
-                    <button class="btn-icon user-avatar" id="userAvatarBtn" title="Account">
-                        <i class="fas fa-user-circle"></i>
+                    <button class="btn-icon user-avatar" id="userAvatarBtn" aria-label="Account">
+                        <i class="fas fa-user-circle" aria-hidden="true"></i>
                     </button>
                     <div class="user-dropdown" id="userDropdown">
                         <div class="dropdown-header" id="userDropdownHeader">
-                            <i class="fas fa-user-circle user-icon-large"></i>
+                            <i class="fas fa-user-circle user-icon-large" aria-hidden="true"></i>
                             <span id="userDisplayName">Guest</span>
                         </div>
                         <div class="dropdown-menu">
                             <a href="auth.html" class="dropdown-item" id="loginBtn">
-                                <i class="fas fa-sign-in-alt"></i> 
+                                <i class="fas fa-sign-in-alt" aria-hidden="true"></i> 
                                 <span data-translate="login">Login</span>
                             </a>
                             <a href="auth.html" class="dropdown-item" id="signupBtn">
-                                <i class="fas fa-user-plus"></i> 
+                                <i class="fas fa-user-plus" aria-hidden="true"></i> 
                                 <span data-translate="signup">Sign Up</span>
                             </a>
                             <button class="dropdown-item" id="logoutBtn" style="display: none;">
-                                <i class="fas fa-sign-out-alt"></i> 
+                                <i class="fas fa-sign-out-alt" aria-hidden="true"></i> 
                                 <span data-translate="logout">Logout</span>
                             </button>
                         </div>
@@ -93,7 +118,7 @@
                         <div id="dataStatusBanner" class="data-status-banner" role="status" aria-live="polite" hidden></div>
                     </div>
                     <div class="temperature-display">
-                        <img id="weatherIcon" src="" alt="Weather" class="weather-icon-large">
+                        <img id="weatherIcon" src="icons/icon-192.svg" alt="" width="100" height="100" decoding="async" fetchpriority="high" class="weather-icon-large" aria-label="Current weather condition">
                         <div class="temp-info">
                             <span id="currentTemp" class="temp-large">--°</span>
                             <span id="weatherDescription" class="weather-desc">--</span>
@@ -102,32 +127,32 @@
                 </div>
                 <div class="weather-details">
                     <div class="detail-item">
-                        <i class="fas fa-temperature-half"></i>
+                        <i class="fas fa-temperature-half" aria-hidden="true"></i>
                         <span data-translate="feelsLike">Feels Like</span>
                         <strong id="feelsLike">--°</strong>
                     </div>
                     <div class="detail-item">
-                        <i class="fas fa-droplet"></i>
+                        <i class="fas fa-droplet" aria-hidden="true"></i>
                         <span data-translate="humidity">Humidity</span>
                         <strong id="humidity">--%</strong>
                     </div>
                     <div class="detail-item">
-                        <i class="fas fa-wind"></i>
+                        <i class="fas fa-wind" aria-hidden="true"></i>
                         <span data-translate="wind">Wind</span>
                         <strong id="windSpeed">-- km/h</strong>
                     </div>
                     <div class="detail-item">
-                        <i class="fas fa-eye"></i>
+                        <i class="fas fa-eye" aria-hidden="true"></i>
                         <span data-translate="visibility">Visibility</span>
                         <strong id="visibility">-- km</strong>
                     </div>
                     <div class="detail-item">
-                        <i class="fas fa-gauge-high"></i>
+                        <i class="fas fa-gauge-high" aria-hidden="true"></i>
                         <span data-translate="pressure">Pressure</span>
                         <strong id="pressure">-- hPa</strong>
                     </div>
                     <div class="detail-item">
-                        <i class="fas fa-sun"></i>
+                        <i class="fas fa-sun" aria-hidden="true"></i>
                         <span data-translate="uvIndex">UV Index</span>
                         <strong id="uvIndex">--</strong>
                     </div>
@@ -136,16 +161,16 @@
             
             <!-- Sun & Moon Info -->
             <div class="sun-moon-card glass-card">
-                <h3><i class="fas fa-sun"></i> <span data-translate="sunMoon">Sun & Moon</span></h3>
+                <h3><i class="fas fa-sun" aria-hidden="true"></i> <span data-translate="sunMoon">Sun & Moon</span></h3>
                 <div class="sun-moon-info">
                     <div class="sun-info">
                         <div class="info-row">
-                            <i class="fas fa-sunrise"></i>
+                            <i class="fas fa-sunrise" aria-hidden="true"></i>
                             <span data-translate="sunrise">Sunrise</span>
                             <strong id="sunrise">--:--</strong>
                         </div>
                         <div class="info-row">
-                            <i class="fas fa-sunset"></i>
+                            <i class="fas fa-sunset" aria-hidden="true"></i>
                             <span data-translate="sunset">Sunset</span>
                             <strong id="sunset">--:--</strong>
                         </div>
@@ -155,58 +180,62 @@
         </section>
 
         <!-- 7-Day Forecast -->
-        <section class="forecast-section">
+        <section class="forecast-section" aria-label="7-day forecast">
             <div class="section-header">
-                <h2><i class="fas fa-calendar-week"></i> <span data-translate="sixDayForecast">6-Day Forecast</span></h2>
+                <h2><i class="fas fa-calendar-week" aria-hidden="true"></i> <span data-translate="sixDayForecast">6-Day Forecast</span></h2>
             </div>
-            <div class="forecast-cards" id="weeklyForecast">
+            <div class="forecast-cards" id="weeklyForecast" role="list" aria-label="Daily forecast cards">
                 <!-- Forecast cards will be dynamically generated -->
             </div>
         </section>
 
         <!-- Hourly Forecast -->
-        <section class="hourly-section">
+        <section class="hourly-section" aria-label="Hourly forecast">
             <div class="section-header">
-                <h2><i class="fas fa-clock"></i> <span data-translate="hourlyForecast">24-Hour Forecast</span></h2>
+                <h2><i class="fas fa-clock" aria-hidden="true"></i> <span data-translate="hourlyForecast">24-Hour Forecast</span></h2>
             </div>
-            <div class="hourly-scroll" id="hourlyForecast">
+            <div class="hourly-scroll" id="hourlyForecast" role="list" aria-label="Hourly forecast items">
                 <!-- Hourly forecast will be dynamically generated -->
             </div>
         </section>
 
         <!-- Monthly Weather Report -->
-        <section class="monthly-section">
+        <section class="monthly-section" aria-label="Monthly weather report">
             <div class="section-header">
-                <h2><i class="fas fa-calendar-days"></i> <span data-translate="monthlyReport">Monthly Weather Report</span></h2>
-                <div class="month-nav">
-                    <button id="prevMonth" class="btn-icon"><i class="fas fa-chevron-left"></i></button>
+                <h2><i class="fas fa-calendar-days" aria-hidden="true"></i> <span data-translate="monthlyReport">Monthly Weather Report</span></h2>
+                <div class="month-nav" aria-label="Month navigation">
+                    <button id="prevMonth" class="btn-icon" aria-label="Previous month">
+                        <i class="fas fa-chevron-left" aria-hidden="true"></i>
+                    </button>
                     <span id="currentMonth">--</span>
-                    <button id="nextMonth" class="btn-icon"><i class="fas fa-chevron-right"></i></button>
+                    <button id="nextMonth" class="btn-icon" aria-label="Next month">
+                        <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                    </button>
                 </div>
             </div>
-            <div class="monthly-calendar" id="monthlyCalendar">
+            <div class="monthly-calendar" id="monthlyCalendar" role="grid" aria-label="Monthly calendar">
                 <!-- Monthly calendar will be dynamically generated -->
             </div>
-            <div class="monthly-summary glass-card">
+            <div class="monthly-summary glass-card" aria-label="Monthly summary">
                 <h3 data-translate="monthlySummary">Monthly Summary</h3>
-                <div class="summary-stats">
+                <div class="summary-stats" aria-label="Monthly statistics">
                     <div class="stat-item">
-                        <i class="fas fa-temperature-high"></i>
+                        <i class="fas fa-temperature-high" aria-hidden="true"></i>
                         <span data-translate="avgHighTemp">Avg High</span>
                         <strong id="avgHighTemp">--°</strong>
                     </div>
                     <div class="stat-item">
-                        <i class="fas fa-temperature-low"></i>
+                        <i class="fas fa-temperature-low" aria-hidden="true"></i>
                         <span data-translate="avgLowTemp">Avg Low</span>
                         <strong id="avgLowTemp">--°</strong>
                     </div>
                     <div class="stat-item">
-                        <i class="fas fa-cloud-rain"></i>
+                        <i class="fas fa-cloud-rain" aria-hidden="true"></i>
                         <span data-translate="rainyDays">Rainy Days</span>
                         <strong id="rainyDays">--</strong>
                     </div>
                     <div class="stat-item">
-                        <i class="fas fa-sun"></i>
+                        <i class="fas fa-sun" aria-hidden="true"></i>
                         <span data-translate="sunnyDays">Sunny Days</span>
                         <strong id="sunnyDays">--</strong>
                     </div>
@@ -215,14 +244,14 @@
         </section>
 
         <!-- AI Weather Prediction -->
-        <section class="ai-prediction-section">
+        <section class="ai-prediction-section" aria-label="AI weather prediction">
             <div class="section-header">
-                <h2><i class="fas fa-robot"></i> <span data-translate="aiPrediction">AI Weather Prediction</span></h2>
+                <h2><i class="fas fa-robot" aria-hidden="true"></i> <span data-translate="aiPrediction">AI Weather Prediction</span></h2>
             </div>
             <div class="ai-prediction-card glass-card">
                 <div class="ai-header">
                     <div class="ai-icon">
-                        <i class="fas fa-brain"></i>
+                        <i class="fas fa-brain" aria-hidden="true"></i>
                     </div>
                     <div class="ai-title">
                         <h3 data-translate="aiInsights">AI Weather Insights</h3>
@@ -231,27 +260,27 @@
                 </div>
                 <div class="ai-content" id="aiPredictionContent">
                     <div class="prediction-item">
-                        <h4><i class="fas fa-calendar-plus"></i> <span>Available Forecast (up to 5 days)</span></h4>
+                        <h4><i class="fas fa-calendar-plus" aria-hidden="true"></i> <span>Available Forecast (up to 5 days)</span></h4>
                         <div id="forecastConfidence" class="forecast-confidence" data-confidence-level="unavailable" role="status" aria-live="polite">
                             <p>Confidence unavailable because forecast data is incomplete.</p>
                         </div>
-                        <div id="extendedForecast" class="extended-forecast-grid">
+                        <div id="extendedForecast" class="extended-forecast-grid" role="list" aria-label="Extended forecast">
                             <!-- Extended forecast will be generated -->
                         </div>
                     </div>
                     <div class="prediction-item">
-                        <h4><i class="fas fa-lightbulb"></i> <span data-translate="weatherTrends">Weather Trends & Analysis</span></h4>
+                        <h4><i class="fas fa-lightbulb" aria-hidden="true"></i> <span data-translate="weatherTrends">Weather Trends & Analysis</span></h4>
                         <p id="weatherTrends" class="ai-analysis">Analyzing weather patterns...</p>
                     </div>
                     <div class="prediction-item">
-                        <h4><i class="fas fa-triangle-exclamation"></i> <span data-translate="weatherAlerts">Weather Alerts</span></h4>
-                        <div id="weatherAlerts" class="alerts-container">
+                        <h4><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> <span data-translate="weatherAlerts">Weather Alerts</span></h4>
+                        <div id="weatherAlerts" class="alerts-container" role="status" aria-live="polite">
                             <p data-translate="noAlerts">No weather alerts at this time.</p>
                         </div>
                     </div>
                     <div class="prediction-item">
-                        <h4><i class="fas fa-shirt"></i> <span data-translate="recommendations">Recommendations</span></h4>
-                        <div id="aiRecommendations" class="recommendations-list">
+                        <h4><i class="fas fa-shirt" aria-hidden="true"></i> <span data-translate="recommendations">Recommendations</span></h4>
+                        <div id="aiRecommendations" class="recommendations-list" role="list" aria-label="Recommendations">
                             <!-- Recommendations will be generated -->
                         </div>
                     </div>
@@ -260,57 +289,58 @@
         </section>
 
         <!-- Weather Maps -->
-        <section class="maps-section">
+        <section class="maps-section" aria-label="Weather maps">
             <div class="section-header">
-                <h2><i class="fas fa-map"></i> <span data-translate="weatherMaps">Weather Maps</span></h2>
+                <h2><i class="fas fa-map" aria-hidden="true"></i> <span data-translate="weatherMaps">Weather Maps</span></h2>
             </div>
-            <div class="weather-map-wrapper glass-card">
+            <div class="weather-map-wrapper glass-card" aria-label="Interactive weather map">
                 <!-- Map Controls -->
                 <div class="map-controls-bar">
                     <div class="map-search">
                         <div class="map-search-input-wrapper">
-                            <input type="text" id="mapSearchInput" data-translate-placeholder="mapSearchPlaceholder" placeholder="Search location on map..." class="map-search-input" autocomplete="off">
-                            <div class="map-suggestions-container" id="mapSuggestionsContainer">
+                            <label for="mapSearchInput" class="visually-hidden" data-translate="mapSearchLabel">Search location on map</label>
+                            <input type="text" id="mapSearchInput" data-translate-placeholder="mapSearchPlaceholder" placeholder="Search location on map..." class="map-search-input" autocomplete="off" aria-controls="mapSuggestionsList">
+                            <div class="map-suggestions-container" id="mapSuggestionsContainer" role="listbox" aria-label="Map location suggestions">
                                 <ul class="suggestions-list" id="mapSuggestionsList"></ul>
                             </div>
                         </div>
-                        <button class="map-search-btn" onclick="searchLocation(document.getElementById('mapSearchInput').value)">
-                            <i class="fas fa-search"></i>
+                        <button class="map-search-btn" aria-label="Search map location" onclick="searchLocation(document.getElementById('mapSearchInput').value)">
+                            <i class="fas fa-search" aria-hidden="true"></i>
                         </button>
                     </div>
                     <div class="map-actions">
-                        <button class="map-action-btn" onclick="recenterMap()" title="My Location">
-                            <i class="fas fa-crosshairs"></i>
+                        <button class="map-action-btn" aria-label="Recenter to my location" onclick="recenterMap()" title="My Location">
+                            <i class="fas fa-crosshairs" aria-hidden="true"></i>
                         </button>
-                        <button class="map-action-btn" onclick="toggleMapFullscreen()" title="Fullscreen">
-                            <i class="fas fa-expand"></i>
+                        <button class="map-action-btn" aria-label="Toggle fullscreen" onclick="toggleMapFullscreen()" title="Fullscreen">
+                            <i class="fas fa-expand" aria-hidden="true"></i>
                         </button>
                     </div>
                 </div>
                 
                 <!-- Weather Layer Controls -->
-                <div class="map-layer-controls" id="mapLayerControls">
+                <div class="map-layer-controls" id="mapLayerControls" role="radiogroup" aria-label="Weather map layers">
                     <!-- Layer buttons will be generated by JavaScript -->
                 </div>
                 
                 <!-- Map Style Toggle -->
-                <div class="map-style-toggle">
-                    <button class="map-style-btn active" data-style="standard" onclick="changeMapStyle('standard')">
-                        <i class="fas fa-map"></i> <span data-translate="mapStandard">Standard</span>
+                <div class="map-style-toggle" role="radiogroup" aria-label="Map style">
+                    <button class="map-style-btn active" data-style="standard" onclick="changeMapStyle('standard')" aria-pressed="true">
+                        <i class="fas fa-map" aria-hidden="true"></i> <span data-translate="mapStandard">Standard</span>
                     </button>
-                    <button class="map-style-btn" data-style="satellite" onclick="changeMapStyle('satellite')">
-                        <i class="fas fa-satellite"></i> <span data-translate="mapSatellite">Satellite</span>
+                    <button class="map-style-btn" data-style="satellite" onclick="changeMapStyle('satellite')" aria-pressed="false">
+                        <i class="fas fa-satellite" aria-hidden="true"></i> <span data-translate="mapSatellite">Satellite</span>
                     </button>
-                    <button class="map-style-btn" data-style="dark" onclick="changeMapStyle('dark')">
-                        <i class="fas fa-moon"></i> <span data-translate="mapDark">Dark</span>
+                    <button class="map-style-btn" data-style="dark" onclick="changeMapStyle('dark')" aria-pressed="false">
+                        <i class="fas fa-moon" aria-hidden="true"></i> <span data-translate="mapDark">Dark</span>
                     </button>
                 </div>
                 
                 <!-- Interactive Map Container -->
-                <div id="weatherMapContainer" class="interactive-map"></div>
+                <div id="weatherMapContainer" class="interactive-map" role="region" aria-label="Interactive weather map" tabindex="0"></div>
                 
                 <!-- Map Legend -->
-                <div class="map-legend" id="mapLegend">
+                <div class="map-legend" id="mapLegend" aria-label="Map legend">
                     <!-- Legend will be generated by JavaScript -->
                 </div>
             </div>
@@ -319,8 +349,8 @@
 
     <!-- AI Chatbot -->
     <div class="chatbot-container" id="chatbotContainer">
-        <div class="chatbot-tooltip" id="chatbotTooltip">
-            <div class="tooltip-title"><i class="fas fa-robot"></i> AI Weather Assistant</div>
+        <div class="chatbot-tooltip" id="chatbotTooltip" role="tooltip" aria-hidden="true">
+            <div class="tooltip-title"><i class="fas fa-robot" aria-hidden="true"></i> AI Weather Assistant</div>
             <div class="tooltip-desc" data-translate="chatbotTooltipDesc">Ask me about weather forecasts, conditions, and clothing advice. I support 10 languages!</div>
             <div class="tooltip-languages">
                 <span class="lang-tag">English</span>
@@ -335,73 +365,74 @@
                 <span class="lang-tag">日本語</span>
             </div>
         </div>
-        <button class="chatbot-toggle" id="chatbotToggle">
-            <i class="fas fa-comments"></i>
+        <button class="chatbot-toggle" id="chatbotToggle" aria-expanded="false" aria-controls="chatbotWindow" aria-label="Open Weather Assistant">
+            <i class="fas fa-comments" aria-hidden="true"></i>
             <span class="chat-badge" id="chatBadge">1</span>
         </button>
-        <div class="chatbot-window" id="chatbotWindow">
+        <div class="chatbot-window" id="chatbotWindow" role="dialog" aria-modal="true" aria-labelledby="chatbotTitle" aria-describedby="chatbotDesc">
             <div class="chatbot-header">
                 <div class="chatbot-title">
-                    <i class="fas fa-robot"></i>
-                    <span data-translate="weatherAssistant">Weather Assistant</span>
+                    <i class="fas fa-robot" aria-hidden="true"></i>
+                    <span id="chatbotTitle" data-translate="weatherAssistant">Weather Assistant</span>
                 </div>
                 <div class="chatbot-controls">
-                    <button id="voiceModeBtn" class="btn-icon-small" title="Voice Mode">
-                        <i class="fas fa-volume-high"></i>
+                    <button id="voiceModeBtn" class="btn-icon-small" aria-label="Voice Mode" aria-pressed="false">
+                        <i class="fas fa-volume-high" aria-hidden="true"></i>
                     </button>
-                    <button id="closeChatbot" class="btn-icon-small">
-                        <i class="fas fa-times"></i>
+                    <button id="closeChatbot" class="btn-icon-small" aria-label="Close Weather Assistant">
+                        <i class="fas fa-times" aria-hidden="true"></i>
                     </button>
                 </div>
             </div>
-            <div class="chatbot-messages" id="chatMessages">
+            <div class="chatbot-messages" id="chatMessages" role="log" aria-live="polite" aria-label="Chat messages">
                 <div class="chat-message bot-message">
                     <div class="message-avatar">
-                        <i class="fas fa-robot"></i>
+                        <i class="fas fa-robot" aria-hidden="true"></i>
                     </div>
                     <div class="message-content">
                         <p data-translate="chatWelcome">Hello! I'm your AI Weather Assistant. Ask me anything about the weather - current conditions, forecasts, or advice on what to wear!</p>
-                        <button class="speak-btn" onclick="speakMessage(this)">
-                            <i class="fas fa-volume-up"></i>
+                        <button class="speak-btn" onclick="speakMessage(this)" aria-label="Read message aloud">
+                            <i class="fas fa-volume-up" aria-hidden="true"></i>
                         </button>
                     </div>
                 </div>
             </div>
-            <div class="quick-questions">
+            <div class="quick-questions" aria-label="Quick questions">
                 <button class="quick-q" data-question="What's the weather like today?" data-translate="quickQ1">Today's weather?</button>
                 <button class="quick-q" data-question="Will it rain this week?" data-translate="quickQ2">Rain this week?</button>
                 <button class="quick-q" data-question="What should I wear today?" data-translate="quickQ3">What to wear?</button>
             </div>
-            <div class="chatbot-input">
+            <div class="chatbot-input" aria-label="Chat input">
+                <label for="chatInput" class="visually-hidden" data-translate="chatLabel">Ask about weather</label>
                 <input type="text" id="chatInput" data-translate-placeholder="chatPlaceholder" placeholder="Ask about weather...">
-                <button id="voiceChatBtn" class="btn-icon-small" title="Voice Input">
-                    <i class="fas fa-microphone"></i>
+                <button id="voiceChatBtn" class="btn-icon-small" aria-label="Voice Input">
+                    <i class="fas fa-microphone" aria-hidden="true"></i>
                 </button>
-                <button id="sendChatBtn" class="btn-icon-small">
-                    <i class="fas fa-paper-plane"></i>
+                <button id="sendChatBtn" class="btn-icon-small" aria-label="Send message">
+                    <i class="fas fa-paper-plane" aria-hidden="true"></i>
                 </button>
             </div>
         </div>
     </div>
 
     <!-- Voice Assistant Overlay -->
-    <div class="voice-overlay" id="voiceOverlay">
+    <div class="voice-overlay" id="voiceOverlay" role="dialog" aria-modal="true" aria-labelledby="voiceStatus" aria-hidden="true">
         <div class="voice-content">
-            <div class="voice-animation">
+            <div class="voice-animation" aria-hidden="true">
                 <div class="voice-circle"></div>
                 <div class="voice-circle"></div>
                 <div class="voice-circle"></div>
             </div>
             <p id="voiceStatus" data-translate="listening">Listening...</p>
-            <p id="voiceTranscript" class="voice-transcript"></p>
-            <button id="closeVoice" class="btn-secondary" data-translate="cancel">Cancel</button>
+            <p id="voiceTranscript" class="voice-transcript" aria-live="polite"></p>
+            <button id="closeVoice" class="btn-secondary" aria-label="Cancel voice input" data-translate="cancel">Cancel</button>
         </div>
     </div>
 
     <!-- Loading Overlay -->
-    <div class="loading-overlay" id="loadingOverlay">
+    <div class="loading-overlay" id="loadingOverlay" role="status" aria-live="polite" aria-hidden="true">
         <div class="loading-content">
-            <div class="weather-loader">
+            <div class="weather-loader" aria-hidden="true">
                 <i class="fas fa-cloud-sun fa-spin"></i>
             </div>
             <p data-translate="loading">Loading weather data...</p>
@@ -409,21 +440,17 @@
     </div>
 
     <!-- Toast Notifications -->
-    <div class="toast-container" id="toastContainer"></div>
+    <div class="toast-container" id="toastContainer" aria-live="polite" aria-atomic="true"></div>
 
-    <script src="config.js"></script>
-    <script src="voice.js"></script>
-    <script src="translations.js"></script>
-    <script src="pwa.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-    <script src="auth-state.js"></script>
-    <script src="cities.js"></script>
-    <!-- Leaflet JS for interactive maps -->
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script src="apiClient.js"></script>
-    <script src="weatherMap.js"></script>
-    <script src="weatherUtils.js"></script>
-    <script src="app.js"></script>
+    <script defer src="config.js"></script>
+    <script defer src="voice.js"></script>
+    <script defer src="translations.js"></script>
+    <script defer src="pwa.js"></script>
+    <script defer src="auth-state.js"></script>
+    <script defer src="apiClient.js"></script>
+    <script defer src="weatherMap.js"></script>
+    <script defer src="weatherUtils.js"></script>
+    <script defer src="theme.js"></script>
+    <script defer src="app.js"></script>
 </body>
 </html>

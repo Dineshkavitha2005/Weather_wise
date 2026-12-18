@@ -99,58 +99,118 @@ let currentLayer = null;
 let currentWeatherLayer = null;
 let markers = [];
 let isMapInitialized = false;
+let mapInitPromise = null;
+let leafletLoadPromise = null;
+let mapSearchInitialized = false;
+let mapControlsInitialized = false;
+let currentBaseTheme = null;
+let activeMapRequestId = 0;
+let activeMapController = null;
+const MAP_SEARCH_DEBOUNCE_MS = 150;
+const LEAFLET_JS_URL = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
 
-// Initialize Weather Map
-function initWeatherMap() {
-    if (isMapInitialized) return;
-    
-    const mapContainer = document.getElementById('weatherMapContainer');
-    if (!mapContainer) return;
-    
-    // Create map
-    weatherMap = L.map('weatherMapContainer', {
-        center: MAP_CONFIG.defaultCenter,
-        zoom: MAP_CONFIG.defaultZoom,
-        minZoom: MAP_CONFIG.minZoom,
-        maxZoom: MAP_CONFIG.maxZoom,
-        zoomControl: false
+function ensureLeafletLoaded() {
+    if (typeof window !== 'undefined' && typeof window.L !== 'undefined') {
+        return Promise.resolve(window.L);
+    }
+    if (leafletLoadPromise) return leafletLoadPromise;
+
+    leafletLoadPromise = new Promise((resolve, reject) => {
+        if (typeof document === 'undefined') {
+            reject(new Error('Document unavailable'));
+            return;
+        }
+        const existing = document.querySelector(`script[src="${LEAFLET_JS_URL}"]`);
+        if (existing) {
+            existing.addEventListener('load', () => resolve(window.L), { once: true });
+            existing.addEventListener('error', reject, { once: true });
+            return;
+        }
+        const script = document.createElement('script');
+        script.src = LEAFLET_JS_URL;
+        script.async = true;
+        script.onload = () => resolve(window.L);
+        script.onerror = (err) => {
+            leafletLoadPromise = null;
+            reject(err);
+        };
+        document.head.appendChild(script);
     });
-    
-    // Add zoom control to top-right
-    L.control.zoom({ position: 'topright' }).addTo(weatherMap);
-    
-    // Add base tile layer
-    updateBaseLayer();
-    
-    // Add default weather layer (temperature)
-    setWeatherLayer('temp');
-    
-    // Setup layer controls
-    setupLayerControls();
-    
-    // Setup map search
+    return leafletLoadPromise;
+}
+
+// Initialize Weather Map (idempotent; loads Leaflet lazily when needed)
+async function initWeatherMap() {
+    if (isMapInitialized) return weatherMap;
+    if (mapInitPromise) return mapInitPromise;
+
+    const mapContainer = document.getElementById('weatherMapContainer');
+    if (!mapContainer) return null;
+
+    if (!mapControlsInitialized) {
+        setupLayerControls();
+        updateLegend(WEATHER_LAYERS[currentLayerType], currentLayerType);
+        mapControlsInitialized = true;
+    }
     setupMapSearch();
-    
-    // Get user's location
-    getMapLocation();
-    
-    isMapInitialized = true;
+
+    mapInitPromise = (async () => {
+        try {
+            await ensureLeafletLoaded();
+            if (isMapInitialized || mapContainer._leaflet_id || typeof L === 'undefined') {
+                isMapInitialized = Boolean(weatherMap || mapContainer._leaflet_id);
+                return weatherMap;
+            }
+
+            weatherMap = L.map('weatherMapContainer', {
+                center: MAP_CONFIG.defaultCenter,
+                zoom: MAP_CONFIG.defaultZoom,
+                minZoom: MAP_CONFIG.minZoom,
+                maxZoom: MAP_CONFIG.maxZoom,
+                zoomControl: false
+            });
+
+            L.control.zoom({ position: 'topright' }).addTo(weatherMap);
+            updateBaseLayer();
+            setWeatherLayer(currentLayerType || 'temp');
+            getMapLocation();
+
+            isMapInitialized = true;
+            return weatherMap;
+        } catch (error) {
+            console.warn('Weather map unavailable:', error);
+            return null;
+        } finally {
+            mapInitPromise = null;
+        }
+    })();
+
+    return mapInitPromise;
 }
 
 // Update base layer based on theme
 function updateBaseLayer() {
     if (!weatherMap) return;
-    
-    const isDark = document.body.classList.contains('dark-theme');
-    const tileUrl = isDark ? MAP_CONFIG.tileProviders.dark : MAP_CONFIG.tileProviders.standard;
-    
+
+    const nextTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+    if (currentLayer && currentBaseTheme === nextTheme) return;
+
+    const tileUrl = nextTheme === 'dark' ? MAP_CONFIG.tileProviders.dark : MAP_CONFIG.tileProviders.standard;
+
+    // Preserve map center and zoom across theme changes.
+    const center = weatherMap.getCenter();
+    const zoom = weatherMap.getZoom();
+
     if (currentLayer) {
         weatherMap.removeLayer(currentLayer);
     }
-    
+
     currentLayer = L.tileLayer(tileUrl, {
         attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
     }).addTo(weatherMap);
+    currentBaseTheme = nextTheme;
+
+    weatherMap.setView(center, zoom);
 }
 
 // Set weather layer
@@ -176,7 +236,9 @@ function setWeatherLayer(layerType) {
     
     // Update active button
     document.querySelectorAll('.map-layer-btn').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.layer === layerType);
+        const isActive = btn.dataset.layer === layerType;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-checked', isActive);
     });
     
     // Update legend
@@ -202,11 +264,11 @@ function updateLegend(layer, layerType) {
     const layerName = getLayerName(layer);
     
     legendContainer.innerHTML = `
-        <h4><i class="fas ${layer.icon}"></i> ${layerName}</h4>
+        <h4><i class="fas ${layer.icon}" aria-hidden="true"></i> ${layerName}</h4>
         <div class="legend-items">
             ${layer.legend.map(item => `
-                <div class="legend-item">
-                    <span class="legend-color" style="background: ${item.color}"></span>
+                <div class="legend-item" role="listitem" aria-label="${item.label}, ${item.color}">
+                    <span class="legend-color" style="background: ${item.color}" aria-hidden="true"></span>
                     <span class="legend-label">${item.label}</span>
                 </div>
             `).join('')}
@@ -221,13 +283,16 @@ function setupLayerControls() {
     
     controlsContainer.innerHTML = Object.entries(WEATHER_LAYERS).map(([key, layer]) => {
         const layerName = getLayerName(layer);
+        const isActive = key === currentLayerType;
         return `
-            <button class="map-layer-btn ${key === 'temp' ? 'active' : ''}" 
+            <button class="map-layer-btn ${isActive ? 'active' : ''}" 
                     data-layer="${key}"
                     data-translate-key="${layer.translationKey}"
                     onclick="setWeatherLayer('${key}')"
-                    title="${layerName}">
-                <i class="fas ${layer.icon}"></i>
+                    role="radio"
+                    aria-checked="${isActive}"
+                    aria-label="${layerName}">
+                <i class="fas ${layer.icon}" aria-hidden="true"></i>
                 <span>${layerName}</span>
             </button>
         `;
@@ -247,17 +312,29 @@ function updateMapTranslations() {
 
 // Setup map search
 function setupMapSearch() {
+    if (mapSearchInitialized) return;
     const searchInput = document.getElementById('mapSearchInput');
     if (!searchInput) return;
-    
+    mapSearchInitialized = true;
+
     let highlightedIndex = -1;
-    
-    // Input event for autocomplete
+    let mapSearchDebounceTimer = null;
+
+    // Input event for autocomplete (debounced to avoid scanning cities on every keystroke)
+    searchInput.addEventListener('focus', () => {
+        if (typeof citiesDatabase === 'undefined' && typeof ensureCitiesLoaded === 'function') {
+            ensureCitiesLoaded().catch(() => {});
+        }
+    });
+
     searchInput.addEventListener('input', (e) => {
         const query = e.target.value.trim();
         highlightedIndex = -1;
+        clearTimeout(mapSearchDebounceTimer);
         if (query.length >= 2) {
-            showMapSuggestions(query);
+            mapSearchDebounceTimer = setTimeout(() => {
+                showMapSuggestions(query);
+            }, MAP_SEARCH_DEBOUNCE_MS);
         } else {
             hideMapSuggestions();
         }
@@ -301,10 +378,18 @@ function setupMapSearch() {
 }
 
 // Show map suggestions
-function showMapSuggestions(query) {
+async function showMapSuggestions(query) {
     const container = document.getElementById('mapSuggestionsContainer');
     const list = document.getElementById('mapSuggestionsList');
-    if (!container || !list || typeof citiesDatabase === 'undefined') return;
+    if (!container || !list) return;
+    if (typeof citiesDatabase === 'undefined' && typeof ensureCitiesLoaded === 'function') {
+        try {
+            await ensureCitiesLoaded();
+        } catch (error) {
+            return;
+        }
+    }
+    if (typeof citiesDatabase === 'undefined') return;
     
     const queryLower = query.toLowerCase();
     
@@ -371,26 +456,38 @@ function selectMapSuggestion(cityName, state, country) {
 
 // Search location on map
 async function searchLocation(query) {
+    activeMapRequestId += 1;
+    const requestId = activeMapRequestId;
+    if (activeMapController) activeMapController.abort();
+    activeMapController = typeof AbortController === 'function' ? new AbortController() : null;
+    const signal = activeMapController ? activeMapController.signal : undefined;
+
     try {
-        const results = await mapApiClient.geocodeCity(query);
-        const { lat, lon, name, country } = results[0];
+        const place = await mapApiClient.geocodeCity(query, { signal });
+        if (requestId !== activeMapRequestId || (signal && signal.aborted)) return;
+
+        const { lat, lon, name, country } = place;
 
         // Pan to location
         weatherMap.setView([lat, lon], 10);
 
         // Add marker with weather info
-        await addWeatherMarker(lat, lon, name, country);
+        await addWeatherMarker(lat, lon, name, country, { requestId, signal });
     } catch (error) {
+        if (requestId !== activeMapRequestId || error.code === 'ABORTED' || (signal && signal.aborted)) return;
         console.error('Map search failed:', error.code || error);
         showMapToast(mapApiClient.getErrorMessage(error, getMapLang()), 'error');
     }
 }
 
 // Add weather marker
-async function addWeatherMarker(lat, lon, name, country) {
+async function addWeatherMarker(lat, lon, name, country, options = {}) {
+    const requestId = options.requestId ?? ++activeMapRequestId;
+    const signal = options.signal;
     try {
         // Get weather data (validated by the API client)
-        const weather = await mapApiClient.getCurrentWeather(lat, lon);
+        const weather = await mapApiClient.getCurrentWeather(lat, lon, { signal });
+        if (requestId !== activeMapRequestId || (signal && signal.aborted)) return;
         
         // Create custom icon
         const iconHtml = `
@@ -462,7 +559,7 @@ function getMapLocation() {
                 }
             },
             (error) => {
-                console.log('Geolocation not available:', error.message);
+                // Geolocation not available - user can still use map manually
             }
         );
     }
@@ -520,22 +617,33 @@ function changeMapStyle(style) {
     
     // Update style buttons
     document.querySelectorAll('.map-style-btn').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.style === style);
+        const isActive = btn.dataset.style === style;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', isActive);
     });
 }
 
-// Listen for theme changes
+// Listen for theme changes (theme is stored as data-theme on documentElement)
 const themeObserver = new MutationObserver((mutations) => {
     mutations.forEach((mutation) => {
-        if (mutation.attributeName === 'class') {
+        if (mutation.attributeName === 'data-theme') {
             updateBaseLayer();
         }
     });
 });
 
-// Start observing body for theme changes
+// Start observing documentElement for theme changes and render map controls early
 document.addEventListener('DOMContentLoaded', () => {
-    themeObserver.observe(document.body, { attributes: true });
+    themeObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-theme']
+    });
+    if (!mapControlsInitialized && document.getElementById('mapLayerControls')) {
+        setupLayerControls();
+        updateLegend(WEATHER_LAYERS[currentLayerType], currentLayerType);
+        mapControlsInitialized = true;
+    }
+    setupMapSearch();
 });
 
 // Export functions

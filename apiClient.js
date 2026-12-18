@@ -38,7 +38,8 @@
         'CHAT_UNAVAILABLE',
         'CHAT_WEATHER_LOADING',
         'STALE_DATA',
-        'OFFLINE_DATA'
+        'OFFLINE_DATA',
+        'ABORTED'
     ]);
 
     // Static, localized, user-facing messages. Server responses are never
@@ -419,15 +420,23 @@
 
         const controller = new AbortController();
         let timedOut = false;
+        let outerAborted = false;
         const timer = setTimeout(() => {
             timedOut = true;
             controller.abort();
         }, resolveTimeoutMs(timeoutMs));
 
-        const onOuterAbort = () => controller.abort();
+        const onOuterAbort = () => {
+            outerAborted = true;
+            controller.abort();
+        };
         if (signal) {
-            if (signal.aborted) controller.abort();
-            else if (typeof signal.addEventListener === 'function') signal.addEventListener('abort', onOuterAbort);
+            if (signal.aborted) {
+                outerAborted = true;
+                controller.abort();
+            } else if (typeof signal.addEventListener === 'function') {
+                signal.addEventListener('abort', onOuterAbort);
+            }
         }
 
         const requestInit = { method, signal: controller.signal };
@@ -443,9 +452,11 @@
             try {
                 response = await doFetch(url, requestInit);
             } catch (error) {
+                if (outerAborted && !timedOut) throw new WeatherApiError('ABORTED');
                 if (timedOut || (error && error.name === 'AbortError')) throw new WeatherApiError('TIMEOUT');
                 throw new WeatherApiError(resolveOfflineFlag(offline) ? 'OFFLINE' : 'NETWORK_ERROR');
             }
+            if (outerAborted && !timedOut) throw new WeatherApiError('ABORTED');
             if (timedOut) throw new WeatherApiError('TIMEOUT');
 
             const status = response && Number(response.status);
@@ -456,10 +467,12 @@
                 try {
                     bodyData = await response.json();
                 } catch (parseError) {
+                    if (outerAborted && !timedOut) throw new WeatherApiError('ABORTED');
                     if (timedOut || (parseError && parseError.name === 'AbortError')) {
                         throw new WeatherApiError('TIMEOUT');
                     }
                 }
+                if (outerAborted && !timedOut) throw new WeatherApiError('ABORTED');
                 if (timedOut) throw new WeatherApiError('TIMEOUT');
                 throw new WeatherApiError(mapStatusToCode(status, pickServerCode(bodyData)), { status: Number.isFinite(status) ? status : null });
             }
@@ -468,11 +481,13 @@
             try {
                 data = await response.json();
             } catch (parseError) {
+                if (outerAborted && !timedOut) throw new WeatherApiError('ABORTED');
                 if (timedOut || (parseError && parseError.name === 'AbortError')) {
                     throw new WeatherApiError('TIMEOUT');
                 }
                 throw new WeatherApiError('MALFORMED_JSON', { status });
             }
+            if (outerAborted && !timedOut) throw new WeatherApiError('ABORTED');
             if (timedOut) throw new WeatherApiError('TIMEOUT');
             if (data === null || data === undefined) {
                 throw new WeatherApiError('MALFORMED_JSON', { status });

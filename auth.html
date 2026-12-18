@@ -7,12 +7,19 @@
     <meta name="theme-color" content="#0277bd">
     <meta name="description" content="Sign in to WeatherWise, your AI-powered weather companion.">
     <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="icons/icon-192.png" sizes="192x192" type="image/png">
     <link rel="icon" href="icons/icon-192.svg" type="image/svg+xml">
-    <link rel="apple-touch-icon" href="icons/icon-192.svg">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" sizes="180x180">
+    <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="styles.css">
     <link rel="stylesheet" href="auth.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'">
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <noscript>
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+        <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    </noscript>
     <style>
         html, body {
             height: auto;
@@ -99,17 +106,17 @@
                 </div>
 
                 <div class="social-login">
-                    <button type="button" class="social-btn google-btn" onclick="socialLogin('google')">
-                        <i class="fab fa-google"></i>
+                    <button type="button" class="social-btn google-btn" onclick="socialLogin('google')" disabled aria-label="Google login - not available">
+                        <i class="fab fa-google" aria-hidden="true"></i>
                     </button>
-                    <button type="button" class="social-btn facebook-btn" onclick="socialLogin('facebook')">
-                        <i class="fab fa-facebook-f"></i>
+                    <button type="button" class="social-btn facebook-btn" onclick="socialLogin('facebook')" disabled aria-label="Facebook login - not available">
+                        <i class="fab fa-facebook-f" aria-hidden="true"></i>
                     </button>
-                    <button type="button" class="social-btn twitter-btn" onclick="socialLogin('twitter')">
-                        <i class="fab fa-twitter"></i>
+                    <button type="button" class="social-btn twitter-btn" onclick="socialLogin('twitter')" disabled aria-label="Twitter login - not available">
+                        <i class="fab fa-twitter" aria-hidden="true"></i>
                     </button>
-                    <button type="button" class="social-btn apple-btn" onclick="socialLogin('apple')">
-                        <i class="fab fa-apple"></i>
+                    <button type="button" class="social-btn apple-btn" onclick="socialLogin('apple')" disabled aria-label="Apple login - not available">
+                        <i class="fab fa-apple" aria-hidden="true"></i>
                     </button>
                 </div>
             </form>
@@ -198,17 +205,17 @@
                 </div>
 
                 <div class="social-login">
-                    <button type="button" class="social-btn google-btn" onclick="socialLogin('google')">
-                        <i class="fab fa-google"></i>
+                    <button type="button" class="social-btn google-btn" onclick="socialLogin('google')" disabled aria-label="Google login - not available">
+                        <i class="fab fa-google" aria-hidden="true"></i>
                     </button>
-                    <button type="button" class="social-btn facebook-btn" onclick="socialLogin('facebook')">
-                        <i class="fab fa-facebook-f"></i>
+                    <button type="button" class="social-btn facebook-btn" onclick="socialLogin('facebook')" disabled aria-label="Facebook login - not available">
+                        <i class="fab fa-facebook-f" aria-hidden="true"></i>
                     </button>
-                    <button type="button" class="social-btn twitter-btn" onclick="socialLogin('twitter')">
-                        <i class="fab fa-twitter"></i>
+                    <button type="button" class="social-btn twitter-btn" onclick="socialLogin('twitter')" disabled aria-label="Twitter login - not available">
+                        <i class="fab fa-twitter" aria-hidden="true"></i>
                     </button>
-                    <button type="button" class="social-btn apple-btn" onclick="socialLogin('apple')">
-                        <i class="fab fa-apple"></i>
+                    <button type="button" class="social-btn apple-btn" onclick="socialLogin('apple')" disabled aria-label="Apple login - not available">
+                        <i class="fab fa-apple" aria-hidden="true"></i>
                     </button>
                 </div>
             </form>
@@ -286,11 +293,11 @@
     <!-- Toast Container -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <script src="config.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-    <script src="auth-state.js"></script>
-    <script src="pwa.js"></script>
-    <script src="auth.js"></script>
+    <script defer src="config.js"></script>
+    <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script defer src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+    <script defer src="auth-state.js"></script>
+    <script defer src="pwa.js"></script>
+    <script defer src="auth.js"></script>
 </body>
 </html>

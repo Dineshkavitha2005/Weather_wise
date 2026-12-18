@@ -163,7 +163,7 @@ async function handleForgotPassword(e) {
 }
 
 function socialLogin(provider) {
-    showToast(`${provider.charAt(0).toUpperCase() + provider.slice(1)} login is not configured yet.`, 'info');
+    showToast(`${provider.charAt(0).toUpperCase() + provider.slice(1)} login is not available. Social authentication is not configured for this deployment.`, 'info');
 }
 
 function setLoading(form, label) {

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WeatherWise - Offline</title>
+    <meta name="theme-color" content="#0277bd">
+    <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="icons/icon-192.png" sizes="192x192" type="image/png">
+    <link rel="icon" href="icons/icon-192.svg" type="image/svg+xml">
+    <style>
+        :root {
+            color-scheme: light dark;
+        }
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 1.5rem;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: linear-gradient(135deg, #0277bd 0%, #4fc3f7 100%);
+            color: #0f172a;
+        }
+        .offline-card {
+            width: 100%;
+            max-width: 440px;
+            padding: 2rem;
+            border-radius: 1.25rem;
+            background: rgba(255, 255, 255, 0.94);
+            box-shadow: 0 20px 50px rgba(2, 119, 189, 0.25);
+            text-align: center;
+        }
+        .offline-icon {
+            width: 72px;
+            height: 72px;
+            margin: 0 auto 1rem;
+            border-radius: 18px;
+        }
+        h1 {
+            font-size: 1.5rem;
+            margin-bottom: 0.75rem;
+            color: #0277bd;
+        }
+        p {
+            font-size: 0.98rem;
+            line-height: 1.55;
+            color: #475569;
+            margin-bottom: 1.5rem;
+        }
+        .offline-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            justify-content: center;
+        }
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 44px;
+            padding: 0.65rem 1.25rem;
+            border-radius: 0.75rem;
+            font-size: 0.95rem;
+            font-weight: 600;
+            text-decoration: none;
+            cursor: pointer;
+            border: 0;
+        }
+        .btn-primary {
+            background: #0277bd;
+            color: #ffffff;
+        }
+        .btn-secondary {
+            background: #e2e8f0;
+            color: #1e293b;
+        }
+    </style>
+</head>
+<body>
+    <main class="offline-card" role="main">
+        <img src="icons/icon-192.svg" alt="WeatherWise" class="offline-icon">
+        <h1>You're Offline</h1>
+        <p id="offlineMessage">WeatherWise can't reach the network right now. Reconnect to load live forecasts or return to the dashboard to view your last saved forecast.</p>
+        <div class="offline-actions">
+            <button type="button" class="btn btn-primary" onclick="window.location.reload()">Try Again</button>
+            <a href="./index.html" class="btn btn-secondary">Open Dashboard</a>
+        </div>
+    </main>
+    <script>
+        window.addEventListener('online', () => {
+            window.location.replace('./index.html');
+        });
+    </script>
+</body>
+</html>

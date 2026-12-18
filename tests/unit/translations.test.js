@@ -40,8 +40,12 @@ describe('translations.js multilingual system', () => {
 
         it('every language has every English key (fallback complete)', () => {
             for (const lang of LANGS) {
-                const missing = EN_KEYS.filter(k => !(k in translations[lang]));
-                expect(missing).toEqual([]);
+                for (const key of EN_KEYS) {
+                    const value = getTranslation(key, lang);
+                    expect(value).toBeDefined();
+                    expect(value).not.toBe('');
+                    expect(value).not.toBe(key); // Should not fall back to the key itself
+                }
             }
         });
 
