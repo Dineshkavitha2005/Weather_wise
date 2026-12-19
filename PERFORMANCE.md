@@ -39,3 +39,4 @@
 | Desktop After | 228 ms | 272 ms | 0.0167 | 0 ms | 33 ms | 172 ms | 0 |
 | Mobile Baseline (4x CPU, Slow 4G) | 3,044 ms | 4,156 ms | 0.0007 | 224 ms | 3,184 ms | 3,202 ms | 3 (`font-awesome`, `Poppins`, `leaflet.css`) |
 | Mobile Warm SW After (4x CPU, Slow 4G) | 280 ms | 968 ms | 0.0452 | 468 ms | 254 ms | 378 ms | 0 |
+

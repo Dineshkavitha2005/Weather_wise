@@ -127,6 +127,7 @@ async function handleSignup(e) {
     const password = document.getElementById('signupPassword').value;
     const confirmPassword = document.getElementById('confirmPassword').value;
     const agreeTerms = document.getElementById('agreeTerms').checked;
+    const defaultCity = document.getElementById('defaultCity').value.trim();
     if (!firstName || !lastName || !isValidEmail(email) || !password || !confirmPassword) return showToast('Complete all required fields with a valid email address.', 'error');
     if (password !== confirmPassword) return showToast('Passwords do not match', 'error');
     if (!isStrongPassword(password)) return showToast('Choose a stronger password with at least 8 characters, including uppercase, lowercase, and a number.', 'error');
@@ -136,6 +137,9 @@ async function handleSignup(e) {
         await firebaseAuth.setPersistence(firebase.auth.Auth.Persistence.LOCAL);
         const result = await firebaseAuth.createUserWithEmailAndPassword(email, password);
         await result.user.updateProfile({ displayName: `${firstName} ${lastName}` });
+        if (defaultCity) {
+            localStorage.setItem('weatherwise_city', defaultCity);
+        }
         showSuccess('Account Created!', `Welcome ${firstName}! Your account has been created successfully.`);
         setTimeout(goToApp, 1500);
     } catch (error) {
@@ -162,10 +166,6 @@ async function handleForgotPassword(e) {
     }
 }
 
-function socialLogin(provider) {
-    showToast(`${provider.charAt(0).toUpperCase() + provider.slice(1)} login is not available. Social authentication is not configured for this deployment.`, 'info');
-}
-
 function setLoading(form, label) {
     const button = form.querySelector('button[type="submit"]');
     button.dataset.originalHtml = button.innerHTML;
@@ -183,8 +183,38 @@ function getAuthErrorMessage(error) {
     const code = typeof error?.code === 'string' ? error.code : '';
     const locale = (document.documentElement.lang || navigator.language || 'en').split('-')[0];
     const messages = {
-        en: { invalid: 'Invalid email or password.', exists: 'An account with this email already exists.', weak: 'Choose a stronger password.', email: 'Enter a valid email address.', many: 'Too many attempts. Please try again later.', network: 'Network error. Check your connection and try again.', disabled: 'This account has been disabled. Contact support.', unavailable: 'Authentication is temporarily unavailable. Please try again later.' },
-        es: { invalid: 'El correo o la contraseña no son válidos.', exists: 'Ya existe una cuenta con este correo.', weak: 'Elige una contraseña más segura.', email: 'Introduce un correo válido.', many: 'Demasiados intentos. Inténtalo más tarde.', network: 'Error de red. Comprueba tu conexión e inténtalo de nuevo.', disabled: 'Esta cuenta está deshabilitada. Contacta con soporte.', unavailable: 'La autenticación no está disponible temporalmente. Inténtalo más tarde.' }
+        en: {
+            invalid: 'Invalid email or password.',
+            exists: 'An account with this email already exists.',
+            weak: 'Choose a stronger password.',
+            email: 'Enter a valid email address.',
+            many: 'Too many attempts. Please try again later.',
+            network: 'Network error. Check your connection and try again.',
+            disabled: 'This account has been disabled. Contact support.',
+            unavailable: 'Authentication is temporarily unavailable. Please try again later.',
+            notFound: 'No account found with this email.',
+            operationNotAllowed: 'This sign-in method is not enabled.',
+            userNotFound: 'No account found with this email.',
+            wrongPassword: 'Incorrect password.',
+            emailInUse: 'An account with this email already exists.',
+            weakPassword: 'Choose a stronger password (8+ chars, uppercase, lowercase, number).'
+        },
+        es: {
+            invalid: 'El correo o la contraseña no son válidos.',
+            exists: 'Ya existe una cuenta con este correo.',
+            weak: 'Elige una contraseña más segura.',
+            email: 'Introduce un correo válido.',
+            many: 'Demasiados intentos. Inténtalo más tarde.',
+            network: 'Error de red. Comprueba tu conexión e inténtalo de nuevo.',
+            disabled: 'Esta cuenta está deshabilitada. Contacta con soporte.',
+            unavailable: 'La autenticación no está disponible temporalmente. Inténtalo más tarde.',
+            notFound: 'No se encontró ninguna cuenta con este correo.',
+            operationNotAllowed: 'Este método de inicio de sesión no está habilitado.',
+            userNotFound: 'No se encontró ninguna cuenta con este correo.',
+            wrongPassword: 'Contraseña incorrecta.',
+            emailInUse: 'Ya existe una cuenta con este correo.',
+            weakPassword: 'Elige una contraseña más segura (8+ caracteres, mayúsculas, minúsculas, número).'
+        }
     };
     const text = messages[locale] || messages.en;
     if (code === 'auth/invalid-email') return text.email;
@@ -193,7 +223,10 @@ function getAuthErrorMessage(error) {
     if (code === 'auth/too-many-requests') return text.many;
     if (code === 'auth/network-request-failed') return text.network;
     if (code === 'auth/user-disabled') return text.disabled;
-    if (['auth/invalid-credential', 'auth/user-not-found', 'auth/wrong-password'].includes(code)) return text.invalid;
+    if (code === 'auth/user-not-found') return text.notFound;
+    if (code === 'auth/wrong-password') return text.wrongPassword;
+    if (code === 'auth/operation-not-allowed') return text.operationNotAllowed;
+    if (['auth/invalid-credential'].includes(code)) return text.invalid;
     return text.unavailable;
 }
 
@@ -252,5 +285,4 @@ function showToast(message, type = 'info') {
 window.togglePassword = togglePassword;
 window.showForgotPassword = showForgotPassword;
 window.showLoginForm = showLoginForm;
-window.socialLogin = socialLogin;
 window.goToApp = goToApp;

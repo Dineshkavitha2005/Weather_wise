@@ -731,6 +731,18 @@
     color: var(--danger);
 }
 
+/* Social login disabled message */
+.social-login-disabled {
+    grid-column: 1 / -1;
+    text-align: center;
+    color: #666;
+    font-size: 0.85rem;
+    margin: var(--spacing-lg) 0;
+    padding: var(--spacing-md);
+    background: rgba(0, 0, 0, 0.05);
+    border-radius: var(--radius-md);
+}
+
 /* Responsive */
 @media (max-width: 900px) {
     .auth-container {
