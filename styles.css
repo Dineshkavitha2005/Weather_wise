@@ -528,6 +528,10 @@ body::after {
     gap: var(--spacing-lg);
 }
 
+.location-info {
+    min-height: 76px;
+}
+
 .location-info h1 {
     font-size: 2rem;
     color: var(--text-primary);
@@ -577,8 +581,17 @@ body::after {
     filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.2));
 }
 
+.fas,
+.far,
+.fab {
+    display: inline-block;
+    min-width: 1em;
+    text-align: center;
+}
+
 .temp-info {
     text-align: center;
+    min-height: 88px;
 }
 
 .temp-large {
@@ -1696,7 +1709,7 @@ body::after {
     color: var(--text-primary);
     text-decoration: none;
     border-radius: var(--radius-sm);
-    transition: all var(--transition-fast);
+    transition: background var(--transition-fast), color var(--transition-fast);
     border: none;
     background: none;
     width: 100%;
@@ -2202,15 +2215,17 @@ body::after {
    ======================================== */
 .toast-container {
     position: fixed;
-    top: var(--spacing-xl);
-    right: var(--spacing-xl);
+    bottom: var(--spacing-xl);
+    left: var(--spacing-xl);
     z-index: 4000;
     display: flex;
     flex-direction: column;
     gap: var(--spacing-sm);
+    pointer-events: none;
 }
 
 .toast {
+    pointer-events: auto;
     background: var(--bg-card);
     color: var(--text-primary);
     padding: var(--spacing-md) var(--spacing-lg);

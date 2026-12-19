@@ -47,6 +47,9 @@ const ONLINE_REFRESH_MIN_AGE_MS = 15 * 1000;
 const MAX_MEMORY_CACHE_ENTRIES = 25;
 const geocodeMemoryCache = new Map();
 const weatherMemoryCache = new Map();
+const GEOCODE_STORAGE_KEY = 'weatherwise_geocode_cache_v1';
+
+let cachedLangCode = null;
 const WEATHER_CACHE_STORAGE_KEY = 'weatherwise_last_forecast_v1';
 const OFFLINE_WEATHER_ICON_FALLBACK = './icons/icon-192.svg';
 const FIREBASE_APP_CDN = 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js';
@@ -121,6 +124,9 @@ const elements = {
 };
 
 // Initialize Application
+if (typeof window !== 'undefined' && window.WEATHERWISE_CONFIG?.firebase && !window.firebase) {
+    ensureFirebaseLoaded().catch(() => {});
+}
 document.addEventListener('DOMContentLoaded', () => {
     initializeApp();
 });
@@ -213,6 +219,9 @@ function loadPreferences() {
     if (savedCity) {
         currentCity = savedCity;
     }
+
+    // Persist geocode cache across page loads to avoid repeated API calls
+    loadGeocodeCache();
 }
 
 function savePreferences() {
@@ -225,7 +234,7 @@ function savePreferences() {
 // User Authentication Management
 // ==========================================
 
-function loadExternalScriptOnce(src) {
+function loadExternalScriptOnce(src, ordered = false) {
     return new Promise((resolve, reject) => {
         const existing = document.querySelector(`script[src="${src}"]`);
         if (existing) {
@@ -239,7 +248,7 @@ function loadExternalScriptOnce(src) {
         }
         const script = document.createElement('script');
         script.src = src;
-        script.async = true;
+        script.async = !ordered;
         script.onload = () => {
             script.dataset.loaded = 'true';
             resolve();
@@ -252,8 +261,10 @@ function loadExternalScriptOnce(src) {
 function ensureFirebaseLoaded() {
     if (window.firebase) return Promise.resolve(window.firebase);
     if (firebaseSdkPromise) return firebaseSdkPromise;
-    firebaseSdkPromise = loadExternalScriptOnce(FIREBASE_APP_CDN)
-        .then(() => loadExternalScriptOnce(FIREBASE_AUTH_CDN))
+    firebaseSdkPromise = Promise.all([
+        loadExternalScriptOnce(FIREBASE_APP_CDN, true),
+        loadExternalScriptOnce(FIREBASE_AUTH_CDN, true)
+    ])
         .then(() => window.firebase)
         .catch(error => {
             firebaseSdkPromise = null;
@@ -332,6 +343,9 @@ function updateAuthUI(user) {
 }
 
 async function handleLogout() {
+    if (!firebaseAuth && window.WEATHERWISE_CONFIG?.firebase) {
+        await checkUserAuth();
+    }
     if (!firebaseAuth) return;
     try {
         await firebaseAuth.signOut();
@@ -425,6 +439,7 @@ function changeLanguage(lang) {
     const nextApiLang = typeof getOwmLangCode === 'function' ? getOwmLangCode(lang) : lang;
 
     currentLang = lang;
+    invalidateLangCodeCache();
     applyLanguage();
     savePreferences();
 
@@ -607,6 +622,40 @@ function getFreshCacheEntry(cacheMap, key, ttlMs) {
     return entry.value;
 }
 
+function loadGeocodeCache() {
+    try {
+        const raw = localStorage.getItem(GEOCODE_STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return;
+        for (const [key, value] of Object.entries(parsed)) {
+            if (value && typeof value === 'object' && value.cachedAt && value.value) {
+                if (Date.now() - value.cachedAt <= GEOCODE_CACHE_TTL_MS) {
+                    geocodeMemoryCache.set(key, value);
+                }
+            }
+        }
+    } catch (error) {
+        // Ignore cache load errors; memory cache starts empty.
+    }
+}
+
+function saveGeocodeCache() {
+    try {
+        const payload = {};
+        for (const [key, value] of geocodeMemoryCache.entries()) {
+            if (value && typeof value === 'object' && value.cachedAt && value.value) {
+                if (Date.now() - value.cachedAt <= GEOCODE_CACHE_TTL_MS) {
+                    payload[key] = value;
+                }
+            }
+        }
+        localStorage.setItem(GEOCODE_STORAGE_KEY, JSON.stringify(payload));
+    } catch (error) {
+        // Ignore storage errors; geocode cache remains memory-only.
+    }
+}
+
 async function searchCity(cityName, options = {}) {
     // Normalize the search query
     const normalizedQuery = normalizeSearchQuery(cityName);
@@ -630,6 +679,9 @@ async function searchCity(cityName, options = {}) {
     }
 
     setBoundedCacheEntry(geocodeMemoryCache, cacheKey, { cachedAt: Date.now(), value: place });
+    // Debounced persist to localStorage; avoid writing on every keystroke-driven search.
+    clearTimeout(window._geocodeSaveTimer);
+    window._geocodeSaveTimer = setTimeout(saveGeocodeCache, 1000);
     return place;
 }
 
@@ -747,7 +799,9 @@ function restoreLastWeatherCache() {
         updateAIPrediction();
 
         const isOfflineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
-        renderDataStatus({ code: isOfflineNow ? 'OFFLINE' : 'STALE_DATA' });
+        if (isOfflineNow) {
+            renderDataStatus({ code: 'OFFLINE' });
+        }
         return true;
     } catch (error) {
         try {
@@ -976,7 +1030,8 @@ function updateHourlyForecast() {
     if (!forecastData) return;
     
     const t = translations[currentLang];
-    elements.hourlyForecast.innerHTML = '';
+    const timeFmt = new Intl.DateTimeFormat(getLangCode(), { hour: '2-digit', minute: '2-digit' });
+    const fragment = document.createDocumentFragment();
     
     // Get next 24 hours (8 * 3-hour intervals)
     const hourlyItems = forecastData.list.slice(0, 8);
@@ -992,7 +1047,7 @@ function updateHourlyForecast() {
         }
         
         const hourlyItem = document.createElement('div');
-        const hourLabel = isNow ? t.now : time.toLocaleTimeString(getLangCode(), { hour: '2-digit', minute: '2-digit' });
+        const hourLabel = isNow ? t.now : timeFmt.format(time);
         hourlyItem.className = `hourly-item ${isNow ? 'now' : ''}`;
         hourlyItem.setAttribute('role', 'listitem');
         hourlyItem.setAttribute('aria-label', `${hourLabel}: ${hourlyDesc}, ${Math.round(item.main.temp)}°`);
@@ -1001,15 +1056,16 @@ function updateHourlyForecast() {
             <img class="hourly-icon" src="https://openweathermap.org/img/wn/${item.weather[0].icon}@2x.png" alt="${hourlyDesc}" width="40" height="40" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='${OFFLINE_WEATHER_ICON_FALLBACK}'">
             <div class="hourly-temp">${Math.round(item.main.temp)}°</div>
         `;
-        elements.hourlyForecast.appendChild(hourlyItem);
+        fragment.appendChild(hourlyItem);
     });
+    elements.hourlyForecast.replaceChildren(fragment);
 }
 
 function updateWeeklyForecast() {
     if (!forecastData) return;
     
     const t = translations[currentLang];
-    elements.weeklyForecast.innerHTML = '';
+    const fragment = document.createDocumentFragment();
     
     // Group forecast by day
     const dailyData = {};
@@ -1065,8 +1121,9 @@ function updateWeeklyForecast() {
             </div>
             <div class="forecast-condition">${forecastDesc}</div>
         `;
-        elements.weeklyForecast.appendChild(card);
+        fragment.appendChild(card);
     });
+    elements.weeklyForecast.replaceChildren(fragment);
 }
 
 function updateMonthlyCalendar() {
@@ -1078,27 +1135,27 @@ function updateMonthlyCalendar() {
     // Update month display
     elements.currentMonth.textContent = `${t[monthNames[currentMonth]]} ${currentYear}`;
     
-    // Clear calendar
-    elements.monthlyCalendar.innerHTML = '';
+    const fragment = document.createDocumentFragment();
     
     // Add day headers
     dayNames.forEach(day => {
         const header = document.createElement('div');
         header.className = 'calendar-header';
         header.textContent = t[day];
-        elements.monthlyCalendar.appendChild(header);
+        fragment.appendChild(header);
     });
     
     // Get first day of month and number of days
     const firstDay = new Date(currentYear, currentMonth, 1).getDay();
     const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
     const today = new Date();
+    const dateFmt = new Intl.DateTimeFormat(getLangCode(), { weekday: 'long', month: 'long', day: 'numeric' });
     
     // Add empty cells for days before first of month
     for (let i = 0; i < firstDay; i++) {
         const emptyDay = document.createElement('div');
         emptyDay.className = 'calendar-day empty';
-        elements.monthlyCalendar.appendChild(emptyDay);
+        fragment.appendChild(emptyDay);
     }
     
     // Monthly calendar does not have forecast data for past/future dates.
@@ -1109,14 +1166,16 @@ function updateMonthlyCalendar() {
         
         const dayCell = document.createElement('div');
         dayCell.className = `calendar-day ${isToday ? 'today' : ''}`;
-        dayCell.setAttribute('aria-label', `${date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}`);
+        dayCell.setAttribute('aria-label', dateFmt.format(date));
         dayCell.innerHTML = `
             <div class="day-number">${day}</div>
             <img class="day-icon" alt="Weather data unavailable" aria-hidden="true" loading="lazy" decoding="async">
             <div class="day-temp">--°</div>
         `;
-        elements.monthlyCalendar.appendChild(dayCell);
+        fragment.appendChild(dayCell);
     }
+
+    elements.monthlyCalendar.replaceChildren(fragment);
     
     // Update monthly summary
     updateMonthlySummary();
@@ -1650,29 +1709,32 @@ function removeRecentSearch(index) {
 }
 
 function addRecentSearchHandlers() {
-    // Add click handlers for recent items
-    elements.suggestionsList.querySelectorAll('.recent-item').forEach((item) => {
-        item.addEventListener('click', async (e) => {
-            // Don't trigger if clicking remove button
-            if (e.target.closest('.remove-recent')) return;
-            
-            const index = parseInt(item.dataset.recentIndex);
-            const recentCity = recentSearches[index];
-            if (recentCity) {
-                elements.citySearch.value = recentCity.name;
-                hideSuggestions();
-                await fetchWeatherData(recentCity.lat, recentCity.lon, { cityName: recentCity.name });
-            }
-        });
-    });
-    
-    // Add click handlers for remove buttons
-    elements.suggestionsList.querySelectorAll('.remove-recent').forEach((btn) => {
-        btn.addEventListener('click', (e) => {
+    // Use event delegation instead of attaching listeners to every item.
+    // Prevents duplicate listener accumulation on repeated showSuggestions() calls.
+    const list = elements.suggestionsList;
+    if (list.dataset.handlersAttached === 'true') return;
+    list.dataset.handlersAttached = 'true';
+
+    list.addEventListener('click', async (e) => {
+        const removeBtn = e.target.closest('.remove-recent');
+        if (removeBtn) {
+            removeBtn.stopPropagation ? removeBtn.stopPropagation() : null;
             e.stopPropagation();
-            const index = parseInt(btn.dataset.index);
+            const index = parseInt(removeBtn.dataset.index);
             removeRecentSearch(index);
-        });
+            return;
+        }
+
+        const item = e.target.closest('.recent-item');
+        if (!item) return;
+
+        const index = parseInt(item.dataset.recentIndex);
+        const recentCity = recentSearches[index];
+        if (recentCity) {
+            elements.citySearch.value = recentCity.name;
+            hideSuggestions();
+            await fetchWeatherData(recentCity.lat, recentCity.lon, { cityName: recentCity.name });
+        }
     });
 }
 
@@ -2029,13 +2091,22 @@ function addChatMessage(message, type, isLoading = false) {
 // ==========================================
 
 function getLangCode() {
+    if (cachedLangCode) return cachedLangCode;
+    let result;
     if (typeof VoiceModule !== 'undefined' && VoiceModule) {
-        return VoiceModule.getSpeechLocale(currentLang);
+        result = VoiceModule.getSpeechLocale(currentLang);
+    } else if (typeof speechLangCodes !== 'undefined' && speechLangCodes[currentLang]) {
+        result = speechLangCodes[currentLang];
+    } else {
+        result = 'en-US';
     }
-    if (typeof speechLangCodes !== 'undefined' && speechLangCodes[currentLang]) {
-        return speechLangCodes[currentLang];
-    }
-    return 'en-US';
+    cachedLangCode = result;
+    return result;
+}
+
+// Invalidate cached lang code when language changes (called from changeLanguage)
+function invalidateLangCodeCache() {
+    cachedLangCode = null;
 }
 
 function estimateUVIndex(data) {

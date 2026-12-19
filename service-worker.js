@@ -50,7 +50,6 @@ const SENSITIVE_PARAM_NAMES = new Set([
 ]);
 
 const SENSITIVE_PATH_PATTERNS = [
-    /\/api\//i,
     /\/\.netlify\/functions\//i,
     /\/netlify\/functions\//i,
     /\/__\/auth\//i,
@@ -59,9 +58,20 @@ const SENSITIVE_PATH_PATTERNS = [
     /\/session/i
 ];
 
+// Weather API endpoints are not cached (they contain sensitive/fresh data),
+// but map tile requests under /api/weather?type=tile are safe to cache:
+// they're public, cacheable, and benefit from offline map viewing.
+const WEATHER_TILE_PATTERN = /\/api\/weather\?.*type=tile/i;
+
+function isWeatherTileRequest(requestUrl) {
+    return WEATHER_TILE_PATTERN.test(requestUrl.search);
+}
+
 function isSensitiveRequest(request, requestUrl) {
     if (requestUrl.origin !== self.location.origin) return true;
-    if (requestUrl.pathname.startsWith('/api/')) return true;
+    // Weather map tiles are public, cacheable, and benefit from offline caching.
+    // Do NOT treat /api/weather?type=tile requests as sensitive.
+    if (requestUrl.pathname.startsWith('/api/') && !isWeatherTileRequest(requestUrl)) return true;
     if (SENSITIVE_PATH_PATTERNS.some(pattern => pattern.test(requestUrl.pathname))) return true;
 
     if (request.headers) {
