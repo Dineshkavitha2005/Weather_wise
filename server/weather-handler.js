@@ -73,6 +73,52 @@ async function fetchUpstream(path, options = {}) {
     }
 }
 
+async function fetchWeatherAtPoint(lat, lon, lang) {
+    const path = `/data/2.5/weather?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&units=metric&lang=${encodeURIComponent(lang || 'en')}`;
+    return fetchUpstream(path);
+}
+
+async function getRouteWeather(startLat, startLon, endLat, endLon, steps, lang) {
+    const stepCount = Math.min(Math.max(Number(steps) || 6, 2), 10);
+    const points = [];
+
+    for (let i = 0; i <= stepCount; i++) {
+        const t = i / stepCount;
+        const lat = startLat + (endLat - startLat) * t;
+        const lon = startLon + (endLon - startLon) * t;
+        const progress = Math.round(t * 100);
+
+        try {
+            const weather = await fetchWeatherAtPoint(lat, lon, lang);
+            points.push({
+                lat: lat,
+                lon: lon,
+                progress: progress,
+                name: weather.name || '',
+                temp: weather.main?.temp,
+                feels_like: weather.main?.feels_like,
+                humidity: weather.main?.humidity,
+                wind_speed: weather.wind?.speed,
+                weather: weather.weather?.[0] || { main: 'Unknown', description: 'Unknown', icon: '01d' },
+                pop: weather.pop ?? 0
+            });
+        } catch (error) {
+            points.push({
+                lat: lat,
+                lon: lon,
+                progress: progress,
+                name: '',
+                temp: null,
+                weather: { main: 'Unknown', description: 'Data unavailable', icon: '01d' },
+                pop: null,
+                error: true
+            });
+        }
+    }
+
+    return points;
+}
+
 function mapUpstreamError(status, data) {
     if (status === 401 || Number(data?.cod) === 401) return safeError('INVALID_API_KEY', 'Weather service authorization failed.', 502);
     if (status === 404 || Number(data?.cod) === 404) return safeError('CITY_NOT_FOUND', 'City not found.', 404);
@@ -119,6 +165,13 @@ async function handleWeatherRequest(req, res) {
             res.setHeader('Cache-Control', 'public, max-age=300');
             res.end(tile.body);
             return;
+        } else if (type === 'route') {
+            const startLat = requireNumber(query.get('startLat'), 'start latitude');
+            const startLon = requireNumber(query.get('startLon'), 'start longitude');
+            const endLat = requireNumber(query.get('endLat'), 'end latitude');
+            const endLon = requireNumber(query.get('endLon'), 'end longitude');
+            const steps = Math.min(Math.max(Number(query.get('steps') || 6), 2), 10);
+            data = await getRouteWeather(startLat, startLon, endLat, endLon, steps, query.get('lang') || 'en');
         } else {
             throw safeError('INVALID_REQUEST', 'Unsupported weather operation.', 400);
         }
@@ -129,4 +182,4 @@ async function handleWeatherRequest(req, res) {
     }
 }
 
-module.exports = { handleWeatherRequest, fetchUpstream };
+module.exports = { handleWeatherRequest, fetchUpstream, getRouteWeather };

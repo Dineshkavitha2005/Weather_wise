@@ -639,6 +639,21 @@
         }
     }
 
+    async function getRouteWeather(startLat, startLon, endLat, endLon, options = {}) {
+        const data = await requestJson(
+            buildWeatherUrl('route', {
+                startLat,
+                startLon,
+                endLat,
+                endLon,
+                lang: options.lang,
+                steps: options.steps
+            }),
+            options
+        );
+        return data;
+    }
+
     return {
         ERROR_CODES,
         MESSAGES,
@@ -656,6 +671,7 @@
         geocodeCity,
         reverseGeocode,
         getTileUrl,
+        getRouteWeather,
         getChatAnswer,
         resolveTimeoutMs
     };

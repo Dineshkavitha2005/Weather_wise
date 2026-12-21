@@ -288,6 +288,56 @@
             </div>
         </section>
 
+        <!-- RouteReady Journey Weather Planner -->
+        <section class="route-ready-section" aria-label="RouteReady Journey Weather Planner">
+            <div id="routeOverlay" class="route-overlay" role="dialog" aria-modal="true" aria-hidden="true">
+                <div class="route-ready-card glass-card">
+                <div class="route-header">
+                    <div class="route-icon">
+                        <i class="fas fa-route" aria-hidden="true"></i>
+                    </div>
+                    <div class="route-title">
+                        <h2 data-translate="routeTitle">RouteReady Journey Planner</h2>
+                        <p data-translate="routeSubtitle">Plan your journey with weather along the way</p>
+                    </div>
+                </div>
+                <div class="route-form">
+                    <div class="route-input-group">
+                        <label for="routeStart" class="visually-hidden" data-translate="routeStartLabel">Start location</label>
+                        <input type="text" id="routeStart" placeholder="Start location" autocomplete="off">
+                    </div>
+                    <div class="route-input-group">
+                        <label for="routeEnd" class="visually-hidden" data-translate="routeEndLabel">Destination</label>
+                        <input type="text" id="routeEnd" placeholder="Destination" autocomplete="off">
+                    </div>
+                    <div class="route-input-group">
+                        <label for="routeTime" class="visually-hidden" data-translate="routeTimeLabel">Departure time</label>
+                        <input type="datetime-local" id="routeTime">
+                    </div>
+                    <div class="route-input-group">
+                        <label for="routeMode" class="visually-hidden" data-translate="routeModeLabel">Transport mode</label>
+                        <select id="routeMode">
+                            <option value="walking" data-translate="routeWalk">Walking</option>
+                            <option value="cycling" data-translate="routeCycle">Cycling</option>
+                            <option value="driving" data-translate="routeDrive">Driving</option>
+                            <option value="motorbike" data-translate="routeMoto">Motorbike</option>
+                        </select>
+                    </div>
+                    <button type="button" id="routeStartBtn" class="btn-icon" aria-label="Plan route">
+                        <i class="fas fa-route" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <div class="route-results" id="routeResults" style="display: none;">
+                    <div class="route-map-container" id="routeMapContainer"></div>
+                    <div class="route-timeline" id="routeTimeline"></div>
+                </div>
+                <button type="button" id="routeOverlayClose" class="btn-icon" aria-label="Close route planner">
+                    <i class="fas fa-times" aria-hidden="true"></i>
+                </button>
+            </div>
+        </div>
+        </section>
+
         <!-- Weather Maps -->
         <section class="maps-section" aria-label="Weather maps">
             <div class="section-header">

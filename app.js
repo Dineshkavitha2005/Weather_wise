@@ -23,6 +23,8 @@ let lastWeatherUpdate = null;
 let currentMonth = new Date().getMonth();
 let currentYear = new Date().getFullYear();
 let voiceMode = false;
+let routeMode = false;
+let routeLayer = null;
 let highlightedSuggestionIndex = -1;
 let currentSuggestions = [];
 let recentSearches = [];
@@ -120,7 +122,18 @@ const elements = {
     voiceOverlay: document.getElementById('voiceOverlay'),
     voiceStatus: document.getElementById('voiceStatus'),
     voiceTranscript: document.getElementById('voiceTranscript'),
-    closeVoice: document.getElementById('closeVoice')
+    closeVoice: document.getElementById('closeVoice'),
+
+    // RouteReady
+    routeOverlay: document.getElementById('routeOverlay'),
+    routeOverlayClose: document.getElementById('routeOverlayClose'),
+    routeStart: document.getElementById('routeStart'),
+    routeEnd: document.getElementById('routeEnd'),
+    routeTime: document.getElementById('routeTime'),
+    routeMode: document.getElementById('routeMode'),
+    routeStartBtn: document.getElementById('routeStartBtn'),
+    routeTimeline: document.getElementById('routeTimeline'),
+    routeMapContainer: document.getElementById('routeMapContainer')
 };
 
 // Initialize Application
@@ -525,6 +538,10 @@ function setupEventListeners() {
     });
     elements.voiceChatBtn.addEventListener('click', startVoiceChat);
     elements.voiceModeBtn.addEventListener('click', toggleVoiceMode);
+
+    // RouteReady
+    elements.routeStartBtn.addEventListener('click', startRoutePlanning);
+    elements.routeOverlayClose.addEventListener('click', closeRouteOverlay);
     
     // Quick Questions
     document.querySelectorAll('.quick-q').forEach(btn => {
@@ -1958,6 +1975,129 @@ function speakCurrentChatResponse(text) {
     if (!voiceMode || !initVoiceController()) return;
     if (!text) return;
     voiceController.speak(text);
+}
+
+// ==========================================
+// RouteReady Journey Weather Planner
+// ==========================================
+
+let routeVoiceController = null;
+
+function initRouteVoiceController() {
+    if (routeVoiceController) return true;
+    if (typeof VoiceModule === 'undefined' || !VoiceModule) {
+        return false;
+    }
+    routeVoiceController = new VoiceModule.VoiceController({
+        onResult: (transcript, isFinal) => {
+            if (isFinal) {
+                const startInput = elements.routeStart;
+                if (startInput && !startInput.value) {
+                    startInput.value = transcript;
+                }
+            }
+        },
+        onStart: () => {},
+        onEnd: () => {},
+        onError: () => {},
+        onLangChange: () => {}
+    });
+    return true;
+}
+
+async function startRoutePlanning() {
+    const startInput = elements.routeStart;
+    const endInput = elements.routeEnd;
+    const routeTimeInput = elements.routeTime;
+    const modeInput = elements.routeMode;
+
+    const start = startInput.value.trim();
+    const end = endInput.value.trim();
+    if (!start || !end) {
+        showToast(translations[currentLang].errorCity || 'City not found.', 'warning');
+        return;
+    }
+
+    try {
+        const [startPlace, endPlace] = await Promise.all([
+            apiClient.geocodeCity(start),
+            apiClient.geocodeCity(end)
+        ]);
+
+        const steps = (modeInput.value === 'walking' || modeInput.value === 'cycling') ? 5 : 4;
+
+        const route = await apiClient.getRouteWeather(
+            startPlace.lat, startPlace.lon,
+            endPlace.lat, endPlace.lon,
+            { lang: currentLang, steps: steps }
+        );
+
+        renderRouteOverlay(startPlace, endPlace, route, modeInput.value);
+    } catch (error) {
+        console.error('Route planning failed:', error);
+        showToast(apiClient.getErrorMessage(error, currentLang), 'error');
+    }
+}
+
+function renderRouteOverlay(start, end, route, mode) {
+    const container = elements.routeOverlay;
+    const list = elements.routeTimeline;
+    const mapContainer = elements.routeMapContainer;
+
+    if (!container || !list || !mapContainer) return;
+
+    container.classList.add('active');
+
+    const html = route.map((point, index) => {
+        const isStart = index === 0;
+        const isEnd = index === route.length - 1;
+        const label = isStart ? 'Start' : isEnd ? 'Destination' : `Stop ${index}`;
+        const temp = point.temp != null ? `${Math.round(point.temp)}°C` : '--';
+        const condition = point.weather?.description || 'Unknown';
+        const icon = point.weather?.icon || '01d';
+        const rainChance = point.pop != null ? Math.round(point.pop * 100) : '--';
+
+        return `
+            <div class="route-step ${isStart ? 'start' : ''} ${isEnd ? 'end' : ''}">
+                <div class="step-time">${label}</div>
+                <div class="step-icon">
+                    <img src="https://openweathermap.org/img/wn/${icon}@2x.png" alt="${condition}" width="40" height="40" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='${OFFLINE_WEATHER_ICON_FALLBACK}'">
+                </div>
+                <div class="step-temp">${temp}</div>
+                <div class="step-condition">${condition}</div>
+                <div class="step-rain">Rain: ${rainChance}%</div>
+            </div>
+        `;
+    }).join('');
+
+    list.innerHTML = html;
+
+    // Update map
+    if (weatherMap) {
+        if (routeLayer) {
+            weatherMap.removeLayer(routeLayer);
+        }
+
+        const latlngs = route.map(p => [p.lat, p.lon]);
+        routeLayer = L.polyline(latlngs, {
+            color: '#0277bd',
+            weight: 5,
+            opacity: 0.8,
+            lineJoin: 'round'
+        }).addTo(weatherMap);
+
+        weatherMap.fitBounds(routeLayer.getBounds());
+
+        L.marker([start.lat, startLon]).addTo(weatherMap).bindPopup(`<strong>${start.name || 'Start'}</strong>`);
+        L.marker([end.lat, endLon]).addTo(weatherMap).bindPopup(`<strong>${end.name || 'End'}</strong>`);
+    }
+}
+
+function closeRouteOverlay() {
+    const container = elements.routeOverlay;
+    if (container) {
+        container.classList.remove('active');
+    }
 }
 
 // ==========================================
