@@ -10,6 +10,11 @@ const MAP_CONFIG = {
         standard: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
         dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
         satellite: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+    },
+    attributions: {
+        standard: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+        dark: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>',
+        satellite: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics'
     }
 };
 
@@ -97,6 +102,7 @@ let currentLayerType = 'temp';
 let weatherMap = null;
 let currentLayer = null;
 let currentWeatherLayer = null;
+let locationPinMarker = null;
 let markers = [];
 let isMapInitialized = false;
 let mapInitPromise = null;
@@ -104,6 +110,8 @@ let leafletLoadPromise = null;
 let mapSearchInitialized = false;
 let mapControlsInitialized = false;
 let currentBaseTheme = null;
+let currentMapStyle = 'standard';
+let lastMapLocation = null;
 let activeMapRequestId = 0;
 let activeMapController = null;
 const MAP_SEARCH_DEBOUNCE_MS = 150;
@@ -167,10 +175,19 @@ async function initWeatherMap() {
                 zoom: MAP_CONFIG.defaultZoom,
                 minZoom: MAP_CONFIG.minZoom,
                 maxZoom: MAP_CONFIG.maxZoom,
-                zoomControl: false
+                zoomControl: true,
+                attributionControl: true
             });
 
-            L.control.zoom({ position: 'topright' }).addTo(weatherMap);
+            if (typeof currentLat !== 'undefined' && typeof currentLon !== 'undefined'
+                && Number.isFinite(Number(currentLat)) && Number.isFinite(Number(currentLon))) {
+                rememberMapLocation(Number(currentLat), Number(currentLon),
+                    typeof currentCity !== 'undefined' ? currentCity : '', '', 12);
+                if (lastMapLocation) {
+                    weatherMap.setView([lastMapLocation.lat, lastMapLocation.lon], lastMapLocation.zoom);
+                }
+            }
+
             updateBaseLayer();
             setWeatherLayer(currentLayerType || 'temp');
             getMapLocation();
@@ -188,16 +205,94 @@ async function initWeatherMap() {
     return mapInitPromise;
 }
 
-// Update base layer based on theme
-function updateBaseLayer() {
+function setMapLocationTitle(name, country) {
+    const titleEl = document.getElementById('mapLocationTitle');
+    if (!titleEl) return;
+    const label = [name, country].filter(Boolean).join(', ');
+    const fallback = typeof getTranslation === 'function'
+        ? getTranslation('approximateLocation', getMapLang())
+        : 'Approximate Location';
+    titleEl.textContent = label || fallback;
+}
+
+function updateLocationPin(lat, lon) {
+    if (!weatherMap || typeof L === 'undefined') return;
+
+    if (locationPinMarker) {
+        weatherMap.removeLayer(locationPinMarker);
+        locationPinMarker = null;
+    }
+
+    const iconHtml = `
+        <div class="weather-marker location-pin-only" aria-hidden="true">
+            <span class="location-pin-target"></span>
+            <svg class="location-pin" viewBox="0 0 384 512" role="img" aria-label="Location pin">
+                <path fill="#2f80ed" d="M172.268 501.67C26.97 291.031 0 269.413 0 192 0 85.961 85.961 0 192 0s192 85.961 192 192c0 77.413-26.97 99.031-172.268 309.67-9.535 13.774-29.93 13.774-39.464 0z"/>
+                <circle cx="192" cy="192" r="82" fill="#fff"/>
+            </svg>
+        </div>
+    `;
+
+    locationPinMarker = L.marker([lat, lon], {
+        icon: L.divIcon({
+            html: iconHtml,
+            className: 'weather-marker-container',
+            iconSize: [64, 64],
+            iconAnchor: [32, 50]
+        }),
+        interactive: false,
+        keyboard: false
+    }).addTo(weatherMap);
+}
+
+function rememberMapLocation(lat, lon, name, country, zoom) {
+    if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) return;
+    lastMapLocation = {
+        lat: Number(lat),
+        lon: Number(lon),
+        name: name || '',
+        country: country || '',
+        zoom: Number.isFinite(Number(zoom)) && Number(zoom) > 0
+            ? Number(zoom)
+            : (weatherMap ? weatherMap.getZoom() : MAP_CONFIG.defaultZoom)
+    };
+    setMapLocationTitle(name, country);
+    updateLocationPin(lastMapLocation.lat, lastMapLocation.lon);
+}
+
+// Resolve the active base tiles: Street follows the app theme (light/dark),
+// while Satellite is always the satellite provider.
+function getBaseTileConfig() {
+    if (currentMapStyle === 'satellite') {
+        return {
+            key: 'satellite',
+            url: MAP_CONFIG.tileProviders.satellite,
+            attribution: MAP_CONFIG.attributions.satellite
+        };
+    }
+
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    return isDark
+        ? {
+            key: 'dark',
+            url: MAP_CONFIG.tileProviders.dark,
+            attribution: MAP_CONFIG.attributions.dark
+        }
+        : {
+            key: 'standard',
+            url: MAP_CONFIG.tileProviders.standard,
+            attribution: MAP_CONFIG.attributions.standard
+        };
+}
+
+// Update base layer based on the selected style and application theme.
+function updateBaseLayer(force = false) {
     if (!weatherMap) return;
 
-    const nextTheme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
-    if (currentLayer && currentBaseTheme === nextTheme) return;
+    const config = getBaseTileConfig();
+    if (!force && currentLayer && currentBaseTheme === config.key) return;
 
-    const tileUrl = nextTheme === 'dark' ? MAP_CONFIG.tileProviders.dark : MAP_CONFIG.tileProviders.standard;
-
-    // Preserve map center and zoom across theme changes.
+    // Preserve map center and zoom across base-layer changes.
     const center = weatherMap.getCenter();
     const zoom = weatherMap.getZoom();
 
@@ -205,10 +300,16 @@ function updateBaseLayer() {
         weatherMap.removeLayer(currentLayer);
     }
 
-    currentLayer = L.tileLayer(tileUrl, {
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    currentLayer = L.tileLayer(config.url, {
+        attribution: config.attribution,
+        maxZoom: MAP_CONFIG.maxZoom
     }).addTo(weatherMap);
-    currentBaseTheme = nextTheme;
+    currentBaseTheme = config.key;
+
+    // Keep the weather overlay above the replacement base tiles.
+    if (currentWeatherLayer && typeof currentWeatherLayer.bringToFront === 'function') {
+        currentWeatherLayer.bringToFront();
+    }
 
     weatherMap.setView(center, zoom);
 }
@@ -301,6 +402,10 @@ function setupLayerControls() {
 
 // Update map translations when language changes
 function updateMapTranslations() {
+    if (lastMapLocation) {
+        setMapLocationTitle(lastMapLocation.name, lastMapLocation.country);
+    }
+
     // Update layer control buttons
     setupLayerControls();
     
@@ -489,24 +594,37 @@ async function addWeatherMarker(lat, lon, name, country, options = {}) {
         const weather = await mapApiClient.getCurrentWeather(lat, lon, { signal });
         if (requestId !== activeMapRequestId || (signal && signal.aborted)) return;
         
-        // Create custom icon
+        rememberMapLocation(lat, lon, name, country);
+
+        // Create custom icon: blue location pin, red target ring, and weather badge.
         const iconHtml = `
-            <div class="weather-marker">
-                <img src="https://openweathermap.org/img/wn/${weather.weather[0].icon}@2x.png" alt="weather">
-                <span class="marker-temp">${Math.round(weather.main.temp)}°</span>
+            <div class="weather-marker" aria-hidden="true">
+                <span class="location-pin-target"></span>
+                <svg class="location-pin" viewBox="0 0 384 512" role="img" aria-label="Location pin">
+                    <path fill="#2f80ed" d="M172.268 501.67C26.97 291.031 0 269.413 0 192 0 85.961 85.961 0 192 0s192 85.961 192 192c0 77.413-26.97 99.031-172.268 309.67-9.535 13.774-29.93 13.774-39.464 0z"/>
+                    <circle cx="192" cy="192" r="82" fill="#fff"/>
+                </svg>
+                <span class="marker-temp">
+                    <img class="marker-weather-icon" src="https://openweathermap.org/img/wn/${weather.weather[0].icon}@2x.png" alt="${weather.weather[0].description || 'weather'}">
+                    ${Math.round(weather.main.temp)}°
+                </span>
             </div>
         `;
-        
+
         const customIcon = L.divIcon({
             html: iconHtml,
             className: 'weather-marker-container',
-            iconSize: [60, 60],
-            iconAnchor: [30, 30]
+            iconSize: [64, 92],
+            iconAnchor: [32, 52]
         });
         
-        // Remove existing markers
+        // Remove existing markers (the weather marker includes its own pin)
         markers.forEach(m => weatherMap.removeLayer(m));
         markers = [];
+        if (locationPinMarker) {
+            weatherMap.removeLayer(locationPinMarker);
+            locationPinMarker = null;
+        }
         
         // Add new marker
         const marker = L.marker([lat, lon], { icon: customIcon })
@@ -515,7 +633,7 @@ async function addWeatherMarker(lat, lon, name, country, options = {}) {
                 <div class="map-popup">
                     <h3>${name}, ${country}</h3>
                     <div class="popup-weather">
-                        <img src="https://openweathermap.org/img/wn/${weather.weather[0].icon}@2x.png" alt="weather">
+                        <img src="https://openweathermap.org/img/wn/${weather.weather[0].icon}@2x.png" alt="${weather.weather[0].description || 'weather'}">
                         <div class="popup-details">
                             <span class="popup-temp">${Math.round(weather.main.temp)}°C</span>
                             <span class="popup-desc">${weather.weather[0].description}</span>
@@ -601,26 +719,48 @@ function recenterMap() {
     }
 }
 
-// Change map style
+// Change map style (Street follows the app theme; Satellite is independent)
 function changeMapStyle(style) {
     if (!weatherMap) return;
-    
-    if (currentLayer) {
-        weatherMap.removeLayer(currentLayer);
-    }
-    
-    const tileUrl = MAP_CONFIG.tileProviders[style] || MAP_CONFIG.tileProviders.standard;
-    
-    currentLayer = L.tileLayer(tileUrl, {
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-    }).addTo(weatherMap);
-    
+    if (!Object.prototype.hasOwnProperty.call(MAP_CONFIG.tileProviders, style)) return;
+
+    currentMapStyle = style;
+    updateBaseLayer(true);
+
     // Update style buttons
     document.querySelectorAll('.map-style-btn').forEach(btn => {
         const isActive = btn.dataset.style === style;
         btn.classList.toggle('active', isActive);
         btn.setAttribute('aria-pressed', isActive);
     });
+}
+
+// Reset the map to the last searched/geolocated position (or request it again)
+function resetMapLocation() {
+    if (!weatherMap) {
+        initWeatherMap();
+        return;
+    }
+
+    const target = lastMapLocation
+        || (typeof currentLat !== 'undefined' && typeof currentLon !== 'undefined'
+            && Number.isFinite(Number(currentLat)) && Number.isFinite(Number(currentLon))
+            ? {
+                lat: Number(currentLat),
+                lon: Number(currentLon),
+                name: typeof currentCity !== 'undefined' ? currentCity : '',
+                country: '',
+                zoom: 12
+            }
+            : null);
+
+    if (target) {
+        rememberMapLocation(target.lat, target.lon, target.name, target.country, target.zoom || 12);
+        weatherMap.setView([target.lat, target.lon], target.zoom || 12);
+        return;
+    }
+
+    getMapLocation();
 }
 
 // Listen for theme changes (theme is stored as data-theme on documentElement)
@@ -652,4 +792,5 @@ window.setWeatherLayer = setWeatherLayer;
 window.toggleMapFullscreen = toggleMapFullscreen;
 window.recenterMap = recenterMap;
 window.changeMapStyle = changeMapStyle;
+window.resetMapLocation = resetMapLocation;
 window.searchLocation = searchLocation;

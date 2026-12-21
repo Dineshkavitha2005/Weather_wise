@@ -23,14 +23,66 @@ function upstream(status, payload) {
 }
 
 describe('chat API handler', () => {
-    const originalKey = process.env.OPENAI_API_KEY;
+    const originalOpenAiKey = process.env.OPENAI_API_KEY;
+    const originalGeminiKey = process.env.GEMINI_API_KEY;
+    const originalGeminiModel = process.env.GEMINI_MODEL;
 
     beforeEach(() => {
+        delete process.env.GEMINI_API_KEY;
+        delete process.env.GEMINI_MODEL;
         process.env.OPENAI_API_KEY = 'server-only-test-key';
     });
 
     afterAll(() => {
-        process.env.OPENAI_API_KEY = originalKey;
+        if (originalOpenAiKey === undefined) delete process.env.OPENAI_API_KEY;
+        else process.env.OPENAI_API_KEY = originalOpenAiKey;
+        if (originalGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = originalGeminiKey;
+        if (originalGeminiModel === undefined) delete process.env.GEMINI_MODEL;
+        else process.env.GEMINI_MODEL = originalGeminiModel;
+    });
+
+    it('returns an assistant answer from Gemini when GEMINI_API_KEY is set', async () => {
+        process.env.GEMINI_API_KEY = 'gemini-server-only-key';
+        delete process.env.OPENAI_API_KEY;
+        const res = response();
+        await handleChatRequest(request({ message: 'Rain?', weatherContext: 'Location: London' }), res, async (url, options) => {
+            expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent');
+            expect(options.headers['x-goog-api-key']).toBe('gemini-server-only-key');
+            expect(url).not.toContain('gemini-server-only-key');
+            const parsed = JSON.parse(options.body);
+            expect(parsed.systemInstruction.parts[0].text).toContain('Location: London');
+            expect(parsed.contents[0].parts[0].text).toBe('Rain?');
+            return upstream(200, {
+                candidates: [{ content: { parts: [{ text: 'Light rain expected in London.' }] } }]
+            });
+        });
+        expect(res.statusCode).toBe(200);
+        expect(JSON.parse(res.body)).toEqual({ answer: 'Light rain expected in London.' });
+    });
+
+    it.each([
+        [401, 'invalid-api-key'],
+        [403, 'invalid-api-key'],
+        [429, 'rate-limited'],
+        [500, 'service-error']
+    ])('maps Gemini HTTP %s failures to a safe error', async (status, code) => {
+        process.env.GEMINI_API_KEY = 'gemini-server-only-key';
+        delete process.env.OPENAI_API_KEY;
+        const res = response();
+        await handleChatRequest(request({ message: 'Rain?', weatherContext: 'Location: London' }), res, async () => upstream(status, { error: { message: 'secret gemini detail' } }));
+        expect(JSON.parse(res.body)).toEqual({ error: code });
+        expect(res.body).not.toContain('secret gemini detail');
+        expect(res.body).not.toContain('gemini-server-only-key');
+    });
+
+    it('returns 503 when neither GEMINI_API_KEY nor OPENAI_API_KEY is configured', async () => {
+        delete process.env.GEMINI_API_KEY;
+        delete process.env.OPENAI_API_KEY;
+        const res = response();
+        await handleChatRequest(request({ message: 'Rain?', weatherContext: 'Location: London' }), res);
+        expect(res.statusCode).toBe(503);
+        expect(JSON.parse(res.body)).toEqual({ error: 'service-unavailable' });
     });
 
     it('returns an assistant answer without exposing the upstream response', async () => {
