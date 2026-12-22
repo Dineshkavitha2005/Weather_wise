@@ -639,6 +639,17 @@
         }
     }
 
+    async function getMonthlyWeather(lat, lon, year, month, options = {}) {
+        const data = await requestJson(
+            buildWeatherUrl('monthly', { lat, lon, year, month }, options),
+            options
+        );
+        if (!data || !Array.isArray(data.days)) {
+            throw new WeatherApiError('INCOMPLETE_PAYLOAD');
+        }
+        return data;
+    }
+
     async function getRouteWeather(startLat, startLon, endLat, endLon, options = {}) {
         const data = await requestJson(
             buildWeatherUrl('route', {
@@ -647,7 +658,9 @@
                 endLat,
                 endLon,
                 lang: options.lang,
-                steps: options.steps
+                steps: options.steps,
+                departureTime: options.departureTime,
+                mode: options.mode
             }),
             options
         );
@@ -671,6 +684,7 @@
         geocodeCity,
         reverseGeocode,
         getTileUrl,
+        getMonthlyWeather,
         getRouteWeather,
         getChatAnswer,
         resolveTimeoutMs

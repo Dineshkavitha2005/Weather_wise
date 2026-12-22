@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v7';
 const STATIC_CACHE = `weatherwise-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `weatherwise-runtime-${CACHE_VERSION}`;
 

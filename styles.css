@@ -2820,22 +2820,208 @@ a:focus {
     margin-bottom: var(--spacing-2xl);
 }
 
+.route-launch-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-lg);
+    padding: var(--spacing-lg) var(--spacing-xl);
+    flex-wrap: wrap;
+}
+
+.route-launch-info {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.route-launch-icon {
+    width: 48px;
+    height: 48px;
+    border-radius: var(--radius-full);
+    background: var(--accent-gradient);
+    color: white;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.35rem;
+    flex-shrink: 0;
+}
+
+.route-launch-info h2 {
+    margin: 0;
+    font-size: 1.25rem;
+    color: var(--text-primary);
+}
+
+.route-launch-info p {
+    margin: 2px 0 0;
+    font-size: 0.92rem;
+    color: var(--text-secondary);
+}
+
+.route-launch-btn,
+.route-submit-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding: 0.7rem 1.35rem;
+    border: none;
+    border-radius: var(--radius-xl);
+    background: var(--accent-gradient);
+    color: white;
+    font-weight: 600;
+    font-size: 0.95rem;
+    font-family: inherit;
+    cursor: pointer;
+    transition: transform var(--transition-fast), opacity var(--transition-fast);
+    white-space: nowrap;
+}
+
+.route-launch-btn:hover,
+.route-submit-btn:hover {
+    transform: translateY(-1px);
+    opacity: 0.95;
+}
+
+.route-submit-btn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
 .route-ready-card {
     background: var(--bg-glass);
     backdrop-filter: blur(20px);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-lg);
     box-shadow: 0 8px 32px var(--shadow-color);
-    overflow: hidden;
+    overflow-y: auto;
+    width: 100%;
+    max-width: 960px;
+    max-height: 90vh;
 }
 
 .route-header {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: var(--spacing-md);
     padding: var(--spacing-md) var(--spacing-xl);
     background: var(--accent-gradient);
     color: white;
+}
+
+.route-header-main {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.route-close-btn {
+    background: rgba(255, 255, 255, 0.2);
+}
+
+.route-form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-lg) var(--spacing-xl) var(--spacing-sm);
+}
+
+.route-badge-note {
+    margin: 0;
+    padding: 0 var(--spacing-xl) var(--spacing-md);
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.route-windows {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--spacing-sm);
+}
+
+.route-window-chip {
+    flex: 1;
+    min-width: 150px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 0.65rem 0.95rem;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-color);
+    background: var(--bg-card);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+    transition: border-color var(--transition-fast), transform var(--transition-fast);
+}
+
+.route-window-chip span {
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+}
+
+.route-window-chip:hover {
+    border-color: var(--accent-primary);
+    transform: translateY(-1px);
+}
+
+.route-window-best {
+    border-color: #22c55e;
+    background: rgba(34, 197, 94, 0.12);
+}
+
+.route-recommendation {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    padding: var(--spacing-md) var(--spacing-lg);
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+    border-left: 4px solid var(--accent-primary);
+    border-radius: var(--radius-md);
+}
+
+.route-rec-text p {
+    margin: 4px 0 0;
+    color: var(--text-secondary);
+    font-size: 0.92rem;
+}
+
+.step-place {
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+
+.route-conf-badge {
+    margin-left: auto;
+    padding: 0.2rem 0.6rem;
+    border-radius: var(--radius-xl);
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.route-conf-high {
+    background: rgba(34, 197, 94, 0.18);
+    color: #15803d;
+}
+
+.route-conf-moderate {
+    background: rgba(245, 158, 11, 0.2);
+    color: #b45309;
+}
+
+.route-conf-limited,
+.route-conf-unavailable {
+    background: rgba(148, 163, 184, 0.25);
+    color: var(--text-secondary);
 }
 
 .route-header h2 {
@@ -2902,8 +3088,9 @@ a:focus {
 
 .route-results {
     display: none;
-    padding: var(--spacing-xl);
-    gap: var(--spacing-xl);
+    flex-direction: column;
+    padding: var(--spacing-md) var(--spacing-xl) var(--spacing-xl);
+    gap: var(--spacing-md);
 }
 
 .route-map-container {

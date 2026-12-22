@@ -49,6 +49,9 @@ const ONLINE_REFRESH_MIN_AGE_MS = 15 * 1000;
 const MAX_MEMORY_CACHE_ENTRIES = 25;
 const geocodeMemoryCache = new Map();
 const weatherMemoryCache = new Map();
+const monthlyMemoryCache = new Map();
+let monthlyWeatherData = null;
+let activeMonthlyRequestId = 0;
 const GEOCODE_STORAGE_KEY = 'weatherwise_geocode_cache_v1';
 
 let cachedLangCode = null;
@@ -125,6 +128,7 @@ const elements = {
     closeVoice: document.getElementById('closeVoice'),
 
     // RouteReady
+    openRouteBtn: document.getElementById('openRouteBtn'),
     routeOverlay: document.getElementById('routeOverlay'),
     routeOverlayClose: document.getElementById('routeOverlayClose'),
     routeStart: document.getElementById('routeStart'),
@@ -132,6 +136,13 @@ const elements = {
     routeTime: document.getElementById('routeTime'),
     routeMode: document.getElementById('routeMode'),
     routeStartBtn: document.getElementById('routeStartBtn'),
+    routeVoiceBtn: document.getElementById('routeVoiceBtn'),
+    routeSamplingBadge: document.getElementById('routeSamplingBadge'),
+    routeWindows: document.getElementById('routeWindows'),
+    routeResults: document.getElementById('routeResults'),
+    routeRecTitle: document.getElementById('routeRecTitle'),
+    routeRecBody: document.getElementById('routeRecBody'),
+    routeSpeakBtn: document.getElementById('routeSpeakBtn'),
     routeTimeline: document.getElementById('routeTimeline'),
     routeMapContainer: document.getElementById('routeMapContainer')
 };
@@ -540,8 +551,26 @@ function setupEventListeners() {
     elements.voiceModeBtn.addEventListener('click', toggleVoiceMode);
 
     // RouteReady
-    elements.routeStartBtn.addEventListener('click', startRoutePlanning);
-    elements.routeOverlayClose.addEventListener('click', closeRouteOverlay);
+    if (elements.openRouteBtn) {
+        elements.openRouteBtn.addEventListener('click', openRouteOverlay);
+    }
+    if (elements.routeStartBtn) {
+        elements.routeStartBtn.addEventListener('click', startRoutePlanning);
+    }
+    if (elements.routeVoiceBtn) {
+        elements.routeVoiceBtn.addEventListener('click', startRouteVoiceCommand);
+    }
+    if (elements.routeOverlayClose) {
+        elements.routeOverlayClose.addEventListener('click', closeRouteOverlay);
+    }
+    if (elements.routeSpeakBtn) {
+        elements.routeSpeakBtn.addEventListener('click', speakRouteSummary);
+    }
+    if (elements.routeOverlay) {
+        elements.routeOverlay.addEventListener('click', (e) => {
+            if (e.target === elements.routeOverlay) closeRouteOverlay();
+        });
+    }
     
     // Quick Questions
     document.querySelectorAll('.quick-q').forEach(btn => {
@@ -556,7 +585,7 @@ function setupEventListeners() {
     // Voice Overlay
     elements.closeVoice.addEventListener('click', closeVoiceOverlay);
 
-    // Global Escape key: close voice overlay and chatbot window
+    // Global Escape key: close voice overlay, chatbot window, and route planner
     window.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             if (elements.voiceOverlay.classList.contains('active')) {
@@ -564,6 +593,9 @@ function setupEventListeners() {
             }
             if (elements.chatbotWindow.classList.contains('active')) {
                 closeChatbot();
+            }
+            if (elements.routeOverlay && elements.routeOverlay.classList.contains('active')) {
+                closeRouteOverlay();
             }
         }
     });
@@ -853,6 +885,9 @@ async function fetchWeatherData(lat, lon, options = {}) {
             updateWeeklyForecast();
             updateMonthlyCalendar();
             updateAIPrediction();
+            if (typeof window.focusMapOnLocation === 'function') {
+                window.focusMapOnLocation(currentLat, currentLon, currentCity, cachedBundle.current.sys?.country || '');
+            }
             hideDataStatus();
             return true;
         }
@@ -896,6 +931,11 @@ async function fetchWeatherData(lat, lon, options = {}) {
         updateWeeklyForecast();
         updateMonthlyCalendar();
         updateAIPrediction();
+        loadMonthlyWeather(currentLat, currentLon, currentYear, currentMonth);
+
+        if (typeof window.focusMapOnLocation === 'function') {
+            window.focusMapOnLocation(currentLat, currentLon, currentCity, current.sys?.country || '');
+        }
 
         hideDataStatus();
         return true;
@@ -1175,36 +1215,164 @@ function updateMonthlyCalendar() {
         fragment.appendChild(emptyDay);
     }
     
-    // Monthly calendar does not have forecast data for past/future dates.
-    // Show day numbers only; weather data is unavailable for non-current dates.
+    // Merge real Open-Meteo monthly history/forecast days first, then overlay
+    // OpenWeatherMap's current/5-day forecast days so the calendar stays consistent.
+    const forecastByDay = new Map();
+    const summaryDays = [];
+    if (monthlyWeatherData
+        && monthlyWeatherData.year === currentYear
+        && monthlyWeatherData.month === currentMonth + 1
+        && Array.isArray(monthlyWeatherData.days)) {
+        monthlyWeatherData.days.forEach(entry => {
+            if (!entry || typeof entry.date !== 'string') return;
+            const parts = entry.date.split('-').map(Number);
+            if (parts.length !== 3) return;
+            const entryDate = new Date(parts[0], parts[1] - 1, parts[2]);
+            if (entryDate.getMonth() === currentMonth && entryDate.getFullYear() === currentYear) {
+                forecastByDay.set(entryDate.toDateString(), {
+                    date: entryDate,
+                    high: Math.round(entry.high),
+                    low: Math.round(entry.low),
+                    description: entry.description || '',
+                    icon: entry.icon || '03d',
+                    category: entry.category || 'cloudy'
+                });
+            }
+        });
+    }
+    if (typeof WeatherUtils !== 'undefined' && forecastData) {
+        WeatherUtils.parseForecastData(forecastData).forEach(entry => {
+            if (entry.date.getMonth() === currentMonth && entry.date.getFullYear() === currentYear) {
+                const desc = (entry.description || '').toLowerCase();
+                const category = /rain|drizzle|thunder|storm|shower/.test(desc)
+                    ? 'rainy'
+                    : /clear|sun/.test(desc)
+                        ? 'sunny'
+                        : 'cloudy';
+                forecastByDay.set(entry.date.toDateString(), { ...entry, category });
+            }
+        });
+    }
+    if (weatherData && weatherData.main && Array.isArray(weatherData.weather) && weatherData.weather[0]) {
+        const todayKey = today.toDateString();
+        if (!forecastByDay.has(todayKey) && today.getMonth() === currentMonth && today.getFullYear() === currentYear) {
+            const temp = Math.round(weatherData.main.temp);
+            const desc = (weatherData.weather[0].description || '').toLowerCase();
+            forecastByDay.set(todayKey, {
+                date: today,
+                high: temp,
+                low: temp,
+                description: weatherData.weather[0].description || '',
+                icon: weatherData.weather[0].icon || '01d',
+                category: /rain|drizzle|thunder|storm|shower/.test(desc) ? 'rainy' : /clear|sun/.test(desc) ? 'sunny' : 'cloudy'
+            });
+        }
+    }
+    forecastByDay.forEach(value => summaryDays.push(value));
+
+    // Render available provider data for matching days and clean placeholders
+    // (no empty <img> tags) for dates outside the forecast horizon.
     for (let day = 1; day <= daysInMonth; day++) {
         const date = new Date(currentYear, currentMonth, day);
-        const isToday = date.toDateString() === today.toDateString();
-        
+        const dateKey = date.toDateString();
+        const isToday = dateKey === today.toDateString();
+        const dayData = forecastByDay.get(dateKey);
+
         const dayCell = document.createElement('div');
-        dayCell.className = `calendar-day ${isToday ? 'today' : ''}`;
-        dayCell.setAttribute('aria-label', dateFmt.format(date));
-        dayCell.innerHTML = `
-            <div class="day-number">${day}</div>
-            <img class="day-icon" alt="Weather data unavailable" aria-hidden="true" loading="lazy" decoding="async">
-            <div class="day-temp">--°</div>
-        `;
+        dayCell.className = `calendar-day ${isToday ? 'today' : ''}${dayData ? '' : ' no-data'}`;
+        dayCell.setAttribute(
+            'aria-label',
+            dayData
+                ? `${dateFmt.format(date)}: ${dayData.description}, ${dayData.high}°/${dayData.low}°`
+                : `${dateFmt.format(date)}: no forecast data`
+        );
+
+        const dayNumber = document.createElement('div');
+        dayNumber.className = 'day-number';
+        dayNumber.textContent = String(day);
+        dayCell.appendChild(dayNumber);
+
+        if (dayData) {
+            const iconEl = document.createElement('img');
+            iconEl.className = 'day-icon';
+            iconEl.width = 25;
+            iconEl.height = 25;
+            iconEl.loading = 'lazy';
+            iconEl.decoding = 'async';
+            iconEl.alt = dayData.description || '';
+            iconEl.onerror = () => {
+                iconEl.onerror = null;
+                iconEl.src = OFFLINE_WEATHER_ICON_FALLBACK;
+            };
+            iconEl.src = `https://openweathermap.org/img/wn/${dayData.icon}@2x.png`;
+            dayCell.appendChild(iconEl);
+
+            const tempEl = document.createElement('div');
+            tempEl.className = 'day-temp';
+            tempEl.textContent = `${dayData.high}° / ${dayData.low}°`;
+            dayCell.appendChild(tempEl);
+        } else {
+            const tempEl = document.createElement('div');
+            tempEl.className = 'day-temp';
+            tempEl.textContent = '--';
+            dayCell.appendChild(tempEl);
+        }
+
         fragment.appendChild(dayCell);
     }
 
     elements.monthlyCalendar.replaceChildren(fragment);
     
-    // Update monthly summary
-    updateMonthlySummary();
+    // Update monthly summary from real available days for this month
+    updateMonthlySummary(summaryDays);
 }
 
-function updateMonthlySummary() {
-    // Monthly summary does not have forecast data for past/future dates.
-    // Show unavailable state instead of simulated statistics.
-    elements.avgHighTemp.textContent = '--°';
-    elements.avgLowTemp.textContent = '--°';
-    elements.rainyDays.textContent = '--';
-    elements.sunnyDays.textContent = '--';
+function updateMonthlySummary(days = []) {
+    if (!Array.isArray(days) || days.length === 0) {
+        elements.avgHighTemp.textContent = '--°';
+        elements.avgLowTemp.textContent = '--°';
+        elements.rainyDays.textContent = '--';
+        elements.sunnyDays.textContent = '--';
+        return;
+    }
+
+    const avgHigh = Math.round(days.reduce((sum, d) => sum + d.high, 0) / days.length);
+    const avgLow = Math.round(days.reduce((sum, d) => sum + d.low, 0) / days.length);
+    const rainyCount = days.filter(d => d.category === 'rainy').length;
+    const sunnyCount = days.filter(d => d.category === 'sunny').length;
+
+    elements.avgHighTemp.textContent = `${avgHigh}°`;
+    elements.avgLowTemp.textContent = `${avgLow}°`;
+    elements.rainyDays.textContent = String(rainyCount);
+    elements.sunnyDays.textContent = String(sunnyCount);
+}
+
+async function loadMonthlyWeather(lat, lon, year, monthIndex) {
+    if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    const month = monthIndex + 1;
+    const cacheKey = `${Number(lat).toFixed(2)},${Number(lon).toFixed(2)}:${year}-${month}`;
+    const cached = getFreshCacheEntry(monthlyMemoryCache, cacheKey, GEOCODE_CACHE_TTL_MS);
+    if (cached) {
+        monthlyWeatherData = cached;
+        if (currentYear === year && currentMonth === monthIndex) updateMonthlyCalendar();
+        return;
+    }
+
+    const requestId = ++activeMonthlyRequestId;
+    try {
+        const result = await apiClient.getMonthlyWeather(lat, lon, year, month);
+        if (requestId !== activeMonthlyRequestId) return;
+        setBoundedCacheEntry(monthlyMemoryCache, cacheKey, { cachedAt: Date.now(), value: result });
+        monthlyWeatherData = result;
+        if (currentYear === year && currentMonth === monthIndex) {
+            updateMonthlyCalendar();
+        }
+    } catch (error) {
+        // Keep whatever forecast/current data is already displayed without disturbing the page.
+        console.warn('Monthly weather unavailable:', error.code || error);
+    }
 }
 
 function navigateMonth(direction) {
@@ -1217,6 +1385,7 @@ function navigateMonth(direction) {
         currentYear--;
     }
     updateMonthlyCalendar();
+    loadMonthlyWeather(currentLat, currentLon, currentYear, currentMonth);
 }
 
 // ==========================================
@@ -1893,11 +2062,16 @@ function startVoiceSearch() {
     elements.voiceOverlay.classList.add('active');
     setVoiceListening(true);
 
-    // Override result handler for search flow
+    // Override result handler for search flow (intercepts natural-language RouteReady commands)
     voiceController.options.onResult = (transcript, isFinal) => {
         elements.voiceTranscript.textContent = transcript;
         if (isFinal) {
             closeVoiceOverlay();
+            const parsedRoute = parseRouteVoiceCommand(transcript);
+            if (parsedRoute) {
+                applyParsedRouteVoiceCommand(parsedRoute);
+                return;
+            }
             elements.citySearch.value = transcript;
             handleSearch();
         }
@@ -1981,28 +2155,197 @@ function speakCurrentChatResponse(text) {
 // RouteReady Journey Weather Planner
 // ==========================================
 
-let routeVoiceController = null;
+let routeMiniMap = null;
+let routeOverlayLayers = [];
+let lastRouteSummaryText = '';
 
-function initRouteVoiceController() {
-    if (routeVoiceController) return true;
-    if (typeof VoiceModule === 'undefined' || !VoiceModule) {
-        return false;
+const ROUTE_MODE_SPEED_KMH = {
+    walking: 5,
+    cycling: 15,
+    motorbike: 35,
+    driving: 40
+};
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+    const toRad = deg => (deg * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLon = toRad(lon2 - lon1);
+    const a = Math.sin(dLat / 2) ** 2
+        + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function getRouteSegmentColor(point) {
+    if (!point || point.error) return '#94a3b8';
+    const pop = Number(point.pop) || 0;
+    const wind = Number(point.wind_speed) || 0;
+    if (pop >= 0.55 || wind >= 14) return '#ef4444';
+    if (pop >= 0.25 || wind >= 8) return '#f59e0b';
+    return '#22c55e';
+}
+
+function buildRouteRecommendation(route, mode, departureDate) {
+    const valid = route.filter(p => !p.error);
+    if (!valid.length) {
+        return {
+            title: 'Weather unavailable',
+            body: 'Could not retrieve forecast points along this route. Try again shortly.'
+        };
     }
-    routeVoiceController = new VoiceModule.VoiceController({
-        onResult: (transcript, isFinal) => {
-            if (isFinal) {
-                const startInput = elements.routeStart;
-                if (startInput && !startInput.value) {
-                    startInput.value = transcript;
-                }
+
+    const maxPop = Math.max(...valid.map(p => Number(p.pop) || 0));
+    const maxWind = Math.max(...valid.map(p => Number(p.wind_speed) || 0));
+    const modeLabel = mode === 'motorbike' ? 'motorbike ride' : mode === 'cycling' ? 'cycle' : mode === 'driving' ? 'drive' : 'walk';
+    const departLabel = departureDate.toLocaleTimeString(getLangCode(), { hour: '2-digit', minute: '2-digit' });
+
+    if (maxPop >= 0.55) {
+        const gear = mode === 'driving'
+            ? 'Expect wet roads and reduced visibility — allow extra braking time.'
+            : 'Carry an umbrella or waterproof jacket and consider delaying your departure if possible.';
+        return {
+            title: `Leave at ${departLabel} — rain likely (${Math.round(maxPop * 100)}%)`,
+            body: `Wet conditions along parts of your ${modeLabel}. ${gear}`
+        };
+    }
+
+    if (maxPop >= 0.25 || maxWind >= 8) {
+        const windNote = maxWind >= 8 ? ` Breezy gusts up to ${Math.round(maxWind * 3.6)} km/h.` : '';
+        const gear = mode === 'driving'
+            ? 'Watch for slick patches.'
+            : 'Pack a light rain jacket just in case.';
+        return {
+            title: `Leave at ${departLabel} — moderate conditions`,
+            body: `Some cloud or light rain possible during your ${modeLabel} (up to ${Math.round(maxPop * 100)}% chance).${windNote} ${gear}`
+        };
+    }
+
+    return {
+        title: `Leave at ${departLabel} — good window`,
+        body: `Conditions look mostly dry and calm along your ${modeLabel} (max rain chance ${Math.round(maxPop * 100)}%).`
+    };
+}
+
+function formatLocalDateTimeInput(date) {
+    const pad = n => String(n).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function openRouteOverlay() {
+    const container = elements.routeOverlay;
+    if (!container) return;
+    if (elements.routeTime && !elements.routeTime.value) {
+        elements.routeTime.value = formatLocalDateTimeInput(new Date());
+    }
+    if (elements.routeStart && !elements.routeStart.value && currentCity) {
+        elements.routeStart.value = currentCity;
+    }
+    container.classList.add('active');
+    container.setAttribute('aria-hidden', 'false');
+    if (elements.routeStart) elements.routeStart.focus();
+}
+
+function closeRouteOverlay() {
+    const container = elements.routeOverlay;
+    if (!container) return;
+    container.classList.remove('active');
+    container.setAttribute('aria-hidden', 'true');
+}
+
+function parseRouteVoiceCommand(transcript) {
+    if (!transcript || typeof transcript !== 'string') return null;
+    const text = transcript.trim();
+    const looksLikeRoute = /\b(on my way to|route from|way to|walk to|cycle to|bike to|drive to|ride to|travel to|go to)\b/i.test(text);
+    if (!looksLikeRoute) return null;
+
+    let mode = null;
+    if (/\b(walk|walking)\b/i.test(text)) mode = 'walking';
+    else if (/\b(cycle|cycling|bike|bicycle)\b/i.test(text)) mode = 'cycling';
+    else if (/\b(motorbike|motorcycle|scooter)\b/i.test(text)) mode = 'motorbike';
+    else if (/\b(drive|driving|car)\b/i.test(text)) mode = 'driving';
+
+    let departureTime = null;
+    const timeMatch = text.match(/\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
+    if (timeMatch) {
+        let hour = parseInt(timeMatch[1], 10);
+        const minute = timeMatch[2] ? parseInt(timeMatch[2], 10) : 0;
+        const meridiem = timeMatch[3] ? timeMatch[3].toLowerCase() : null;
+        if (meridiem === 'pm' && hour < 12) hour += 12;
+        if (meridiem === 'am' && hour === 12) hour = 0;
+        if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+            const candidate = new Date();
+            candidate.setHours(hour, minute, 0, 0);
+            if (candidate.getTime() < Date.now() - 5 * 60 * 1000) {
+                candidate.setDate(candidate.getDate() + 1);
             }
-        },
-        onStart: () => {},
-        onEnd: () => {},
-        onError: () => {},
-        onLangChange: () => {}
-    });
-    return true;
+            departureTime = candidate;
+        }
+    }
+
+    const cleaned = text.replace(/\bat\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b/i, '').replace(/[?.!]+$/g, '').trim();
+    let start = '';
+    let end = '';
+    const fromToMatch = cleaned.match(/\bfrom\s+(.+?)\s+to\s+(.+)$/i);
+    if (fromToMatch) {
+        start = fromToMatch[1].trim();
+        end = fromToMatch[2].trim();
+    } else {
+        const toMatch = cleaned.match(/\b(?:way to|walk to|cycle to|bike to|drive to|ride to|travel to|go to)\s+(.+)$/i);
+        if (toMatch) {
+            start = currentCity || '';
+            end = toMatch[1].trim();
+        }
+    }
+
+    if (!end) return null;
+    return { start, end, mode, departureTime };
+}
+
+function applyParsedRouteVoiceCommand(parsed) {
+    openRouteOverlay();
+    if (parsed.start && elements.routeStart) elements.routeStart.value = parsed.start;
+    if (parsed.end && elements.routeEnd) elements.routeEnd.value = parsed.end;
+    if (parsed.mode && elements.routeMode) elements.routeMode.value = parsed.mode;
+    if (parsed.departureTime && elements.routeTime) {
+        elements.routeTime.value = formatLocalDateTimeInput(parsed.departureTime);
+    }
+    startRoutePlanning();
+}
+
+function startRouteVoiceCommand() {
+    if (!initVoiceController()) {
+        showToast(translations[currentLang].voiceNotSupported, 'warning');
+        return;
+    }
+    elements.voiceTranscript.textContent = '';
+    elements.voiceOverlay.classList.add('active');
+    setVoiceListening(true);
+
+    voiceController.options.onResult = (transcript, isFinal) => {
+        elements.voiceTranscript.textContent = transcript;
+        if (isFinal) {
+            closeVoiceOverlay();
+            const parsed = parseRouteVoiceCommand(transcript);
+            if (!parsed) {
+                showToast('Try saying: "Will it rain on my way to Tambaram at 5 PM?"', 'warning');
+                return;
+            }
+            applyParsedRouteVoiceCommand(parsed);
+        }
+    };
+
+    if (!voiceController.startListening()) {
+        setVoiceListening(false);
+        elements.voiceOverlay.classList.remove('active');
+    }
+}
+
+function speakRouteSummary() {
+    if (!lastRouteSummaryText) return;
+    if (!initVoiceController()) {
+        showToast(translations[currentLang].speakNotSupported, 'warning');
+        return;
+    }
+    voiceController.speak(lastRouteSummaryText);
 }
 
 async function startRoutePlanning() {
@@ -2014,9 +2357,17 @@ async function startRoutePlanning() {
     const start = startInput.value.trim();
     const end = endInput.value.trim();
     if (!start || !end) {
-        showToast(translations[currentLang].errorCity || 'City not found.', 'warning');
+        showToast('Enter both a start location and a destination.', 'warning');
         return;
     }
+
+    const departureValue = routeTimeInput?.value || '';
+    const departureDate = departureValue ? new Date(departureValue) : new Date();
+    const validDeparture = Number.isNaN(departureDate.getTime()) ? new Date() : departureDate;
+    const mode = modeInput?.value || 'walking';
+
+    if (elements.routeStartBtn) elements.routeStartBtn.disabled = true;
+    showLoading();
 
     try {
         const [startPlace, endPlace] = await Promise.all([
@@ -2024,79 +2375,229 @@ async function startRoutePlanning() {
             apiClient.geocodeCity(end)
         ]);
 
-        const steps = (modeInput.value === 'walking' || modeInput.value === 'cycling') ? 5 : 4;
-
-        const route = await apiClient.getRouteWeather(
+        const steps = (mode === 'walking' || mode === 'cycling') ? 5 : 4;
+        const routeResponse = await apiClient.getRouteWeather(
             startPlace.lat, startPlace.lon,
             endPlace.lat, endPlace.lon,
-            { lang: currentLang, steps: steps }
+            { lang: currentLang, steps, departureTime: validDeparture.toISOString(), mode }
         );
 
-        renderRouteOverlay(startPlace, endPlace, route, modeInput.value);
+        await renderRouteOverlay(startPlace, endPlace, routeResponse, mode, validDeparture);
     } catch (error) {
         console.error('Route planning failed:', error);
         showToast(apiClient.getErrorMessage(error, currentLang), 'error');
+    } finally {
+        if (elements.routeStartBtn) elements.routeStartBtn.disabled = false;
+        hideLoading();
     }
 }
 
-function renderRouteOverlay(start, end, route, mode) {
+async function renderRouteOverlay(start, end, routeResponse, mode, departureDate) {
     const container = elements.routeOverlay;
+    const resultsEl = elements.routeResults;
     const list = elements.routeTimeline;
     const mapContainer = elements.routeMapContainer;
 
     if (!container || !list || !mapContainer) return;
 
-    container.classList.add('active');
+    // Support both Phase 2 object payload and legacy array payloads
+    const isArrayPayload = Array.isArray(routeResponse);
+    const route = isArrayPayload ? routeResponse : (Array.isArray(routeResponse?.points) ? routeResponse.points : []);
+    const sampling = isArrayPayload ? (route[0]?.sampling || 'straight-line') : (routeResponse?.sampling || 'straight-line');
+    const distanceKm = isArrayPayload ? null : routeResponse?.distanceKm;
+    const durationMin = isArrayPayload ? null : routeResponse?.durationMin;
+    const routeGeometry = (!isArrayPayload && Array.isArray(routeResponse?.routeGeometry) && routeResponse.routeGeometry.length >= 2)
+        ? routeResponse.routeGeometry
+        : route.map(p => [p.lat, p.lon]);
+    const departureWindows = (!isArrayPayload && Array.isArray(routeResponse?.departureWindows))
+        ? routeResponse.departureWindows
+        : [];
 
-    const html = route.map((point, index) => {
+    container.classList.add('active');
+    container.setAttribute('aria-hidden', 'false');
+    if (resultsEl) resultsEl.style.display = 'flex';
+
+    // Sampling & routing badge
+    if (elements.routeSamplingBadge) {
+        const icon = document.createElement('i');
+        icon.className = 'fas fa-circle-info';
+        icon.setAttribute('aria-hidden', 'true');
+        const label = sampling === 'osrm'
+            ? ` Real road route (OSRM)${distanceKm != null ? ` · ${distanceKm} km` : ''}${durationMin != null ? ` · ~${durationMin} min` : ''}`
+            : ' Straight-line sampling (road routing temporarily unavailable).';
+        elements.routeSamplingBadge.replaceChildren(icon, document.createTextNode(label));
+    }
+
+    // Departure window comparison chips (now vs +30m vs +60m)
+    if (elements.routeWindows) {
+        const windowsFrag = document.createDocumentFragment();
+        const timeFmtWin = new Intl.DateTimeFormat(getLangCode(), { hour: '2-digit', minute: '2-digit' });
+        departureWindows.forEach(win => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `route-window-chip${win.recommended ? ' route-window-best' : ''}`;
+            const label = win.offsetMin === 0 ? 'Now' : `+${win.offsetMin} min`;
+            const timeText = timeFmtWin.format(new Date(win.departureTime));
+            const titleEl = document.createElement('strong');
+            titleEl.textContent = `${label} (${timeText})${win.recommended ? ' · Best' : ''}`;
+            const metaEl = document.createElement('span');
+            metaEl.textContent = `Rain ${Math.round((win.maxPop || 0) * 100)}% · ${win.avgTemp != null ? `${win.avgTemp}°C` : '--'}`;
+            btn.append(titleEl, metaEl);
+            btn.addEventListener('click', () => {
+                if (elements.routeTime) {
+                    elements.routeTime.value = formatLocalDateTimeInput(new Date(win.departureTime));
+                    startRoutePlanning();
+                }
+            });
+            windowsFrag.appendChild(btn);
+        });
+        elements.routeWindows.replaceChildren(windowsFrag);
+        elements.routeWindows.style.display = departureWindows.length ? 'flex' : 'none';
+    }
+
+    // Recommendation banner (enhanced with best departure window when later is drier)
+    const rec = buildRouteRecommendation(route, mode, departureDate);
+    const bestWindow = departureWindows.find(w => w.recommended);
+    if (bestWindow && bestWindow.offsetMin > 0) {
+        const timeFmtBest = new Intl.DateTimeFormat(getLangCode(), { hour: '2-digit', minute: '2-digit' });
+        const bestTimeLabel = timeFmtBest.format(new Date(bestWindow.departureTime));
+        rec.body += ` Driest window: ${bestTimeLabel} (+${bestWindow.offsetMin} min, ${Math.round(bestWindow.maxPop * 100)}% rain).`;
+    }
+    if (elements.routeRecTitle) elements.routeRecTitle.textContent = rec.title;
+    if (elements.routeRecBody) elements.routeRecBody.textContent = rec.body;
+    lastRouteSummaryText = `${rec.title}. ${rec.body}`;
+
+    // Build timeline safely with DOM nodes (no innerHTML XSS)
+    const speedKmh = ROUTE_MODE_SPEED_KMH[mode] || 15;
+    let cumulativeKm = 0;
+    const timeFmt = new Intl.DateTimeFormat(getLangCode(), { hour: '2-digit', minute: '2-digit' });
+    const fragment = document.createDocumentFragment();
+
+    route.forEach((point, index) => {
+        if (index > 0) {
+            cumulativeKm += haversineKm(route[index - 1].lat, route[index - 1].lon, point.lat, point.lon);
+        }
+        const etaMs = durationMin != null && route.length > 1
+            ? departureDate.getTime() + (index / (route.length - 1)) * durationMin * 60 * 1000
+            : departureDate.getTime() + (cumulativeKm / speedKmh) * 60 * 60 * 1000;
+        const etaLabel = timeFmt.format(new Date(etaMs));
+
         const isStart = index === 0;
         const isEnd = index === route.length - 1;
-        const label = isStart ? 'Start' : isEnd ? 'Destination' : `Stop ${index}`;
-        const temp = point.temp != null ? `${Math.round(point.temp)}°C` : '--';
-        const condition = point.weather?.description || 'Unknown';
-        const icon = point.weather?.icon || '01d';
-        const rainChance = point.pop != null ? Math.round(point.pop * 100) : '--';
+        const placeLabel = isStart
+            ? (start.name || 'Start')
+            : isEnd
+                ? (end.name || 'Destination')
+                : (point.name || `Stop ${index}`);
 
-        return `
-            <div class="route-step ${isStart ? 'start' : ''} ${isEnd ? 'end' : ''}">
-                <div class="step-time">${label}</div>
-                <div class="step-icon">
-                    <img src="https://openweathermap.org/img/wn/${icon}@2x.png" alt="${condition}" width="40" height="40" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='${OFFLINE_WEATHER_ICON_FALLBACK}'">
-                </div>
-                <div class="step-temp">${temp}</div>
-                <div class="step-condition">${condition}</div>
-                <div class="step-rain">Rain: ${rainChance}%</div>
-            </div>
-        `;
-    }).join('');
+        const stepEl = document.createElement('div');
+        stepEl.className = `route-step${isStart ? ' start' : ''}${isEnd ? ' end' : ''}`;
+        stepEl.setAttribute('role', 'listitem');
+        stepEl.style.borderLeftColor = getRouteSegmentColor(point);
 
-    list.innerHTML = html;
+        const timeEl = document.createElement('div');
+        timeEl.className = 'step-time';
+        const strongTime = document.createElement('strong');
+        strongTime.textContent = etaLabel;
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'step-place';
+        labelSpan.textContent = placeLabel;
+        timeEl.append(strongTime, labelSpan);
 
-    // Update map
-    if (weatherMap) {
-        if (routeLayer) {
-            weatherMap.removeLayer(routeLayer);
+        const iconWrap = document.createElement('div');
+        iconWrap.className = 'step-icon';
+        const iconImg = document.createElement('img');
+        iconImg.src = `https://openweathermap.org/img/wn/${point.weather?.icon || '01d'}@2x.png`;
+        iconImg.alt = point.weather?.description || 'Weather';
+        iconImg.width = 40;
+        iconImg.height = 40;
+        iconImg.loading = 'lazy';
+        iconImg.decoding = 'async';
+        iconImg.onerror = () => {
+            iconImg.onerror = null;
+            iconImg.src = OFFLINE_WEATHER_ICON_FALLBACK;
+        };
+        iconWrap.appendChild(iconImg);
+
+        const tempEl = document.createElement('div');
+        tempEl.className = 'step-temp';
+        tempEl.textContent = point.temp != null ? `${Math.round(point.temp)}°C` : '--';
+
+        const condEl = document.createElement('div');
+        condEl.className = 'step-condition';
+        condEl.textContent = point.weather?.description || 'Unknown';
+
+        const metaEl = document.createElement('div');
+        metaEl.className = 'step-rain';
+        const rainPct = point.pop != null ? `${Math.round(point.pop * 100)}%` : '--';
+        const windKmh = point.wind_speed != null ? `${Math.round(point.wind_speed * 3.6)} km/h` : '--';
+        metaEl.textContent = `Rain ${rainPct} · Wind ${windKmh}`;
+
+        const confEl = document.createElement('span');
+        const confLevel = point.confidence || 'unavailable';
+        confEl.className = `route-conf-badge route-conf-${confLevel}`;
+        confEl.textContent = confLevel === 'high' ? 'High' : confLevel === 'moderate' ? 'Moderate' : confLevel === 'limited' ? 'Limited' : 'N/A';
+
+        stepEl.append(timeEl, iconWrap, tempEl, condEl, metaEl, confEl);
+        fragment.appendChild(stepEl);
+    });
+
+    list.replaceChildren(fragment);
+
+    // Render dedicated color-coded Leaflet map using real OSRM road geometry when available
+    try {
+        if (typeof ensureLeafletLoaded === 'function') {
+            await ensureLeafletLoaded();
+        }
+        if (typeof L === 'undefined') return;
+
+        if (!routeMiniMap) {
+            routeMiniMap = L.map('routeMapContainer', { zoomControl: true, attributionControl: true });
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors',
+                maxZoom: 18
+            }).addTo(routeMiniMap);
         }
 
-        const latlngs = route.map(p => [p.lat, p.lon]);
-        routeLayer = L.polyline(latlngs, {
-            color: '#0277bd',
-            weight: 5,
-            opacity: 0.8,
-            lineJoin: 'round'
-        }).addTo(weatherMap);
+        routeOverlayLayers.forEach(layer => routeMiniMap.removeLayer(layer));
+        routeOverlayLayers = [];
 
-        weatherMap.fitBounds(routeLayer.getBounds());
+        const bounds = [];
+        const segmentCount = Math.max(1, route.length - 1);
+        for (let i = 0; i < segmentCount; i++) {
+            const startIdx = Math.floor((i / segmentCount) * (routeGeometry.length - 1));
+            const endIdx = Math.floor(((i + 1) / segmentCount) * (routeGeometry.length - 1));
+            const segCoords = routeGeometry.slice(startIdx, Math.max(startIdx + 2, endIdx + 1));
+            if (segCoords.length >= 2) {
+                const seg = L.polyline(segCoords, {
+                    color: getRouteSegmentColor(route[i]),
+                    weight: 6,
+                    opacity: 0.9,
+                    lineJoin: 'round'
+                }).addTo(routeMiniMap);
+                routeOverlayLayers.push(seg);
+            }
+        }
+        routeGeometry.forEach(pt => bounds.push(pt));
 
-        L.marker([start.lat, startLon]).addTo(weatherMap).bindPopup(`<strong>${start.name || 'Start'}</strong>`);
-        L.marker([end.lat, endLon]).addTo(weatherMap).bindPopup(`<strong>${end.name || 'End'}</strong>`);
-    }
-}
+        const startMarker = L.marker([start.lat, start.lon]).addTo(routeMiniMap);
+        const startPopup = document.createElement('strong');
+        startPopup.textContent = start.name || 'Start';
+        startMarker.bindPopup(startPopup);
+        routeOverlayLayers.push(startMarker);
 
-function closeRouteOverlay() {
-    const container = elements.routeOverlay;
-    if (container) {
-        container.classList.remove('active');
+        const endMarker = L.marker([end.lat, end.lon]).addTo(routeMiniMap);
+        const endPopup = document.createElement('strong');
+        endPopup.textContent = end.name || 'Destination';
+        endMarker.bindPopup(endPopup);
+        routeOverlayLayers.push(endMarker);
+
+        if (bounds.length) {
+            routeMiniMap.fitBounds(bounds, { padding: [24, 24] });
+        }
+        setTimeout(() => routeMiniMap.invalidateSize(), 120);
+    } catch (error) {
+        console.warn('Route mini-map unavailable:', error);
     }
 }
 

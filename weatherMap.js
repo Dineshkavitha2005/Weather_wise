@@ -190,7 +190,15 @@ async function initWeatherMap() {
 
             updateBaseLayer();
             setWeatherLayer(currentLayerType || 'temp');
-            getMapLocation();
+
+            // Prefer the active/searched city over automatic browser geolocation
+            // so the map always matches the city shown in the weather card.
+            if (lastMapLocation) {
+                weatherMap.setView([lastMapLocation.lat, lastMapLocation.lon], lastMapLocation.zoom || 10);
+                addWeatherMarker(lastMapLocation.lat, lastMapLocation.lon, lastMapLocation.name, lastMapLocation.country);
+            } else {
+                getMapLocation();
+            }
 
             isMapInitialized = true;
             return weatherMap;
@@ -786,6 +794,29 @@ document.addEventListener('DOMContentLoaded', () => {
     setupMapSearch();
 });
 
+// Focus the map on a specific searched or selected location (cancels any
+// pending geolocation/search request so the map stays synced with the card).
+async function focusMapOnLocation(lat, lon, name, country, zoom = 10) {
+    const numLat = Number(lat);
+    const numLon = Number(lon);
+    if (!Number.isFinite(numLat) || !Number.isFinite(numLon)) return;
+
+    activeMapRequestId += 1;
+    const requestId = activeMapRequestId;
+    if (activeMapController) activeMapController.abort();
+    activeMapController = typeof AbortController === 'function' ? new AbortController() : null;
+    const signal = activeMapController ? activeMapController.signal : undefined;
+
+    rememberMapLocation(numLat, numLon, name || '', country || '', zoom);
+
+    if (!weatherMap) {
+        return;
+    }
+
+    weatherMap.setView([numLat, numLon], zoom);
+    await addWeatherMarker(numLat, numLon, name || '', country || '', { requestId, signal });
+}
+
 // Export functions
 window.initWeatherMap = initWeatherMap;
 window.setWeatherLayer = setWeatherLayer;
@@ -794,3 +825,4 @@ window.recenterMap = recenterMap;
 window.changeMapStyle = changeMapStyle;
 window.resetMapLocation = resetMapLocation;
 window.searchLocation = searchLocation;
+window.focusMapOnLocation = focusMapOnLocation;
