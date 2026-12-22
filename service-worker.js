@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v7';
+const CACHE_VERSION = 'v8';
 const STATIC_CACHE = `weatherwise-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `weatherwise-runtime-${CACHE_VERSION}`;
 
@@ -8,6 +8,7 @@ const APP_SHELL = [
     './offline.html',
     './auth.html',
     './styles.css',
+    './theme-redesign.css',
     './auth.css',
     './app.js',
     './apiClient.js',

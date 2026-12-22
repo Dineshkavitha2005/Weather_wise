@@ -8,12 +8,12 @@ const MAP_CONFIG = {
     maxZoom: 18,
     tileProviders: {
         standard: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-        dark: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+        dark: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
         satellite: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
     },
     attributions: {
         standard: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
-        dark: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>',
+        dark: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
         satellite: 'Tiles &copy; Esri &mdash; Source: Esri, Maxar, Earthstar Geographics'
     }
 };
@@ -310,7 +310,8 @@ function updateBaseLayer(force = false) {
 
     currentLayer = L.tileLayer(config.url, {
         attribution: config.attribution,
-        maxZoom: MAP_CONFIG.maxZoom
+        maxZoom: MAP_CONFIG.maxZoom,
+        className: config.key === 'dark' ? 'ww-dark-map-tiles' : ''
     }).addTo(weatherMap);
     currentBaseTheme = config.key;
 
