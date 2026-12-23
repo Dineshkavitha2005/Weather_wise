@@ -5,9 +5,7 @@ A modern, feature-rich weather forecast web application built with **vanilla Jav
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ES6+-yellow)
 ![Responsive](https://img.shields.io/badge/Responsive-Mobile%20Ready-brightgreen)
-
 ---
-
 ## ✨ Features
 
 ### 🌍 Core Weather Features
