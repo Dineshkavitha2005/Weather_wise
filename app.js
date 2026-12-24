@@ -88,6 +88,10 @@ const elements = {
     uvIndex: document.getElementById('uvIndex'),
     sunrise: document.getElementById('sunrise'),
     sunset: document.getElementById('sunset'),
+    moonPhase: document.getElementById('moonPhase'),
+    moonIllumination: document.getElementById('moonIllumination'),
+    moonIllumArc: document.getElementById('moonIllumArc'),
+    daylightDuration: document.getElementById('daylightDuration'),
     
     // Forecasts
     weeklyForecast: document.getElementById('weeklyForecast'),
@@ -1081,6 +1085,49 @@ function updateCurrentWeather() {
     const sunsetTime = new Date(weatherData.sys.sunset * 1000);
     elements.sunrise.textContent = sunriseTime.toLocaleTimeString(getLangCode(), { hour: '2-digit', minute: '2-digit' });
     elements.sunset.textContent = sunsetTime.toLocaleTimeString(getLangCode(), { hour: '2-digit', minute: '2-digit' });
+
+    // Daylight duration
+    if (elements.daylightDuration && Number.isFinite(weatherData.sys.sunrise) && Number.isFinite(weatherData.sys.sunset)) {
+        const diffMin = Math.max(0, Math.round((weatherData.sys.sunset - weatherData.sys.sunrise) / 60));
+        const hrs = Math.floor(diffMin / 60);
+        const mins = diffMin % 60;
+        elements.daylightDuration.textContent = `${hrs}h ${String(mins).padStart(2, '0')}m`;
+    }
+
+    // Moon phase & illumination (synodic lunar cycle calculation)
+    updateMoonDetails(now);
+}
+
+function getMoonInfo(date = new Date()) {
+    const SYNODIC_MONTH = 29.530588853;
+    const KNOWN_NEW_MOON_MS = Date.UTC(2000, 0, 6, 18, 14, 0);
+    const daysSinceNew = (date.getTime() - KNOWN_NEW_MOON_MS) / 86400000;
+    const cyclePos = ((daysSinceNew % SYNODIC_MONTH) + SYNODIC_MONTH) % SYNODIC_MONTH;
+    const fraction = cyclePos / SYNODIC_MONTH;
+    const illumination = Math.round(((1 - Math.cos(2 * Math.PI * fraction)) / 2) * 100);
+
+    let phase = 'New Moon';
+    if (fraction < 0.03 || fraction >= 0.97) phase = 'New Moon';
+    else if (fraction < 0.22) phase = 'Waxing Crescent';
+    else if (fraction < 0.28) phase = 'First Quarter';
+    else if (fraction < 0.47) phase = 'Waxing Gibbous';
+    else if (fraction < 0.53) phase = 'Full Moon';
+    else if (fraction < 0.72) phase = 'Waning Gibbous';
+    else if (fraction < 0.78) phase = 'Last Quarter';
+    else phase = 'Waning Crescent';
+
+    return { phase, illumination, fraction };
+}
+
+function updateMoonDetails(date = new Date()) {
+    const { phase, illumination } = getMoonInfo(date);
+    if (elements.moonPhase) elements.moonPhase.textContent = phase;
+    if (elements.moonIllumination) elements.moonIllumination.textContent = `${illumination}%`;
+    if (elements.moonIllumArc) {
+        const arcLength = 69;
+        const offset = arcLength * (1 - illumination / 100);
+        elements.moonIllumArc.setAttribute('stroke-dashoffset', offset.toFixed(1));
+    }
 }
 
 function updateHourlyForecast() {
@@ -2838,3 +2885,83 @@ function announceToScreenReader(message, politeness = 'polite') {
 
 // Make speakMessage globally available
 window.speakMessage = speakMessage;
+
+// ==========================================
+// Scroll Reveal Animations (Progressive)
+// ==========================================
+function initScrollReveal() {
+    if (typeof window === 'undefined' || typeof IntersectionObserver !== 'function') return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    const targets = document.querySelectorAll(
+        '.forecast-section, .hourly-section, .monthly-section, .ai-prediction-section, .route-ready-section, .maps-section'
+    );
+    if (!targets.length) return;
+
+    const observer = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+            if (entry.isIntersecting) {
+                entry.target.classList.add('ww-revealed');
+                observer.unobserve(entry.target);
+            }
+        });
+    }, { threshold: 0.08, rootMargin: '0px 0px -30px 0px' });
+
+    targets.forEach(el => {
+        el.classList.add('ww-reveal');
+        observer.observe(el);
+    });
+}
+
+    if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initScrollReveal, { once: true });
+} else {
+    initScrollReveal();
+}
+
+// ==========================================
+// Sidebar Navigation Wiring
+// ==========================================
+function initSidebarNav() {
+    const promoBtn = document.getElementById('sidebarRouteBtn');
+    if (promoBtn) {
+        promoBtn.addEventListener('click', openRouteOverlay);
+    }
+
+    const navLinks = Array.from(document.querySelectorAll('.ww-sidebar-nav .ww-nav-link'));
+    const setActive = (activeLink) => {
+        navLinks.forEach(item => item.classList.toggle('active', item === activeLink));
+    };
+
+    navLinks.forEach(link => {
+        link.addEventListener('click', () => setActive(link));
+    });
+
+    // Automatically highlight the active sidebar link while scrolling
+    const sectionMap = navLinks
+        .map(link => {
+            const href = link.getAttribute('href');
+            const target = href && href.startsWith('#') ? document.querySelector(href) : null;
+            return target ? { link, target } : null;
+        })
+        .filter(Boolean);
+
+    if (sectionMap.length && typeof IntersectionObserver === 'function') {
+        const observer = new IntersectionObserver((entries) => {
+            const visible = entries
+                .filter(entry => entry.isIntersecting)
+                .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+            if (!visible.length) return;
+            const match = sectionMap.find(item => item.target === visible[0].target);
+            if (match) setActive(match.link);
+        }, { rootMargin: '-18% 0px -65% 0px', threshold: 0 });
+
+        sectionMap.forEach(item => observer.observe(item.target));
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initSidebarNav, { once: true });
+} else {
+    initSidebarNav();
+}

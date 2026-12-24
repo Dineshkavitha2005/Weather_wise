@@ -35,6 +35,41 @@
     <!-- Skip to content -->
     <a href="#main-content" class="skip-link">Skip to main content</a>
 
+    <!-- Reference Sidebar Navigation -->
+    <aside class="ww-sidebar" aria-label="Sidebar navigation">
+        <div class="ww-sidebar-brand">
+            <span class="ww-brand-title" data-translate="appName">WeatherWise</span>
+            <span class="ww-brand-subtitle">LOCAL FORECAST</span>
+        </div>
+        <nav class="ww-sidebar-nav" aria-label="Sections">
+            <a href="#main-content" class="ww-nav-link active" data-section="dashboard">
+                <i class="fas fa-table-cells-large" aria-hidden="true"></i>
+                <span>Dashboard</span>
+            </a>
+            <a href="#forecastSection" class="ww-nav-link" data-section="forecast">
+                <i class="fas fa-sun" aria-hidden="true"></i>
+                <span>Forecast</span>
+            </a>
+            <a href="#monthlySection" class="ww-nav-link" data-section="monthly">
+                <i class="fas fa-calendar-days" aria-hidden="true"></i>
+                <span>Monthly</span>
+            </a>
+            <a href="#aiSection" class="ww-nav-link" data-section="alerts">
+                <i class="fas fa-bell" aria-hidden="true"></i>
+                <span>Alerts</span>
+            </a>
+            <a href="#mapsSection" class="ww-nav-link" data-section="maps">
+                <i class="fas fa-map" aria-hidden="true"></i>
+                <span>Maps</span>
+            </a>
+        </nav>
+        <div class="ww-sidebar-promo">
+            <span class="ww-promo-label">ROUTEREADY</span>
+            <p class="ww-promo-copy">Check live rain, wind &amp; best departure window along your route.</p>
+            <button type="button" class="ww-promo-btn" id="sidebarRouteBtn">Plan Journey</button>
+        </div>
+    </aside>
+
     <!-- Header -->
     <header class="header">
         <div class="logo">
@@ -166,14 +201,65 @@
                 <div class="sun-moon-info">
                     <div class="sun-info">
                         <div class="info-row">
-                            <i class="fas fa-sunrise" aria-hidden="true"></i>
+                            <svg class="ww-sun-arc ww-sunrise-arc" viewBox="0 0 64 34" width="44" height="24" aria-hidden="true" focusable="false">
+                                <defs>
+                                    <clipPath id="wwSunriseClip">
+                                        <rect x="0" y="0" width="64" height="28"/>
+                                    </clipPath>
+                                </defs>
+                                <path class="ww-arc-outer" d="M 4 28 L 12 28 A 20 20 0 0 1 52 28 L 60 28" fill="none" stroke-width="3.5" stroke-linecap="round"/>
+                                <g clip-path="url(#wwSunriseClip)">
+                                    <g class="ww-sun-orb ww-sun-rise-orb">
+                                        <circle cx="32" cy="28" r="14.5" class="ww-orb-halo"/>
+                                        <circle cx="32" cy="28" r="10.5" class="ww-orb-core"/>
+                                    </g>
+                                </g>
+                            </svg>
                             <span data-translate="sunrise">Sunrise</span>
                             <strong id="sunrise">--:--</strong>
                         </div>
                         <div class="info-row">
-                            <i class="fas fa-sunset" aria-hidden="true"></i>
+                            <svg class="ww-sun-arc ww-sunset-arc" viewBox="0 0 64 34" width="44" height="24" aria-hidden="true" focusable="false">
+                                <defs>
+                                    <clipPath id="wwSunsetClip">
+                                        <rect x="0" y="0" width="64" height="28"/>
+                                    </clipPath>
+                                </defs>
+                                <path class="ww-arc-outer" d="M 4 28 L 12 28 A 20 20 0 0 1 52 28 L 60 28" fill="none" stroke-width="3.5" stroke-linecap="round"/>
+                                <g clip-path="url(#wwSunsetClip)">
+                                    <g class="ww-sun-orb ww-sun-set-orb">
+                                        <circle cx="32" cy="28" r="14.5" class="ww-orb-halo"/>
+                                        <circle cx="32" cy="28" r="10.5" class="ww-orb-core"/>
+                                    </g>
+                                </g>
+                            </svg>
                             <span data-translate="sunset">Sunset</span>
                             <strong id="sunset">--:--</strong>
+                        </div>
+                        <div class="info-row ww-moon-row">
+                            <svg class="ww-sun-arc ww-moon-arc" viewBox="0 0 64 34" width="44" height="24" aria-hidden="true" focusable="false">
+                                <g class="ww-moon-orb">
+                                    <circle cx="32" cy="17" r="12" class="ww-moon-halo"/>
+                                    <path d="M36.8 8.2a9.8 9.8 0 1 0 5.4 13.8 7.8 7.8 0 0 1-5.4-13.8z" class="ww-moon-core"/>
+                                    <circle cx="46" cy="9" r="1.4" class="ww-moon-star"/>
+                                    <circle cx="19" cy="11" r="1.1" class="ww-moon-star ww-moon-star-2"/>
+                                </g>
+                            </svg>
+                            <span>Moon Phase</span>
+                            <strong id="moonPhase">--</strong>
+                        </div>
+                        <div class="info-row ww-moon-meta-row">
+                            <svg class="ww-sun-arc ww-illum-arc" viewBox="0 0 64 34" width="44" height="24" aria-hidden="true" focusable="false">
+                                <path class="ww-illum-track" d="M 10 26 A 22 22 0 0 1 54 26" fill="none" stroke-width="4" stroke-linecap="round"/>
+                                <path class="ww-illum-fill" id="moonIllumArc" d="M 10 26 A 22 22 0 0 1 54 26" fill="none" stroke-width="4" stroke-linecap="round" stroke-dasharray="69" stroke-dashoffset="35"/>
+                                <circle cx="32" cy="26" r="4" class="ww-illum-dot"/>
+                            </svg>
+                            <span>Illumination</span>
+                            <strong id="moonIllumination">--%</strong>
+                        </div>
+                        <div class="ww-daylight-row">
+                            <span>Daylight</span>
+                            <strong id="daylightDuration">--h --m</strong>
                         </div>
                     </div>
                 </div>
@@ -181,7 +267,7 @@
         </section>
 
         <!-- 7-Day Forecast -->
-        <section class="forecast-section" aria-label="7-day forecast">
+        <section id="forecastSection" class="forecast-section" aria-label="7-day forecast">
             <div class="section-header">
                 <h2><i class="fas fa-calendar-week" aria-hidden="true"></i> <span data-translate="sixDayForecast">6-Day Forecast</span></h2>
             </div>
@@ -201,7 +287,7 @@
         </section>
 
         <!-- Monthly Weather Report -->
-        <section class="monthly-section" aria-label="Monthly weather report">
+        <section id="monthlySection" class="monthly-section" aria-label="Monthly weather report">
             <div class="section-header">
                 <h2><i class="fas fa-calendar-days" aria-hidden="true"></i> <span data-translate="monthlyReport">Monthly Weather Report</span></h2>
                 <div class="month-nav" aria-label="Month navigation">
@@ -245,7 +331,7 @@
         </section>
 
         <!-- AI Weather Prediction -->
-        <section class="ai-prediction-section" aria-label="AI weather prediction">
+        <section id="aiSection" class="ai-prediction-section" aria-label="AI weather prediction">
             <div class="section-header">
                 <h2><i class="fas fa-robot" aria-hidden="true"></i> <span data-translate="aiPrediction">AI Weather Prediction</span></h2>
             </div>
@@ -297,8 +383,8 @@
                         <i class="fas fa-route"></i>
                     </div>
                     <div>
-                        <h2 data-translate="routeTitle">RouteReady Journey Planner</h2>
-                        <p data-translate="routeSubtitle">Check rain, wind, temperature, and confidence along your journey before you leave.</p>
+                        <h2>RouteReady Journey Planner</h2>
+                        <p>Check rain, wind, temperature, and confidence along your journey before you leave.</p>
                     </div>
                 </div>
                 <button type="button" id="openRouteBtn" class="route-launch-btn" aria-haspopup="dialog" aria-controls="routeOverlay">
@@ -314,8 +400,8 @@
                                 <i class="fas fa-route" aria-hidden="true"></i>
                             </div>
                             <div class="route-title">
-                                <h2 id="routeModalTitle" data-translate="routeTitle">RouteReady Journey Planner</h2>
-                                <p data-translate="routeSubtitle">Plan your journey with weather along the way</p>
+                                <h2 id="routeModalTitle">RouteReady Journey Planner</h2>
+                                <p>Plan your journey with weather along the way</p>
                             </div>
                         </div>
                         <button type="button" id="routeOverlayClose" class="btn-icon route-close-btn" aria-label="Close route planner">
@@ -324,27 +410,27 @@
                     </div>
                     <div class="route-form">
                         <div class="route-input-group">
-                            <label for="routeStart" class="visually-hidden" data-translate="routeStartLabel">Start location</label>
+                            <label for="routeStart" class="visually-hidden">Start location</label>
                             <input type="text" id="routeStart" placeholder="Start location (e.g. Chennai)" autocomplete="off">
                         </div>
                         <div class="route-input-group">
-                            <label for="routeEnd" class="visually-hidden" data-translate="routeEndLabel">Destination</label>
-                            <input type="text" id="routeEnd" placeholder="Destination (e.g. Tambaram)" autocomplete="off">
+                            <label for="routeEnd" class="visually-hidden">Destination</label>
+                            <input type="text" id="routeEnd" placeholder="Destination (e.g. Coimbatore)" autocomplete="off">
                         </div>
                         <div class="route-input-group">
-                            <label for="routeTime" class="visually-hidden" data-translate="routeTimeLabel">Departure time</label>
+                            <label for="routeTime" class="visually-hidden">Departure time</label>
                             <input type="datetime-local" id="routeTime">
                         </div>
                         <div class="route-input-group">
-                            <label for="routeMode" class="visually-hidden" data-translate="routeModeLabel">Transport mode</label>
+                            <label for="routeMode" class="visually-hidden">Transport mode</label>
                             <select id="routeMode">
-                                <option value="walking" data-translate="routeWalk">Walking</option>
-                                <option value="cycling" data-translate="routeCycle">Cycling</option>
-                                <option value="driving" data-translate="routeDrive">Driving</option>
-                                <option value="motorbike" data-translate="routeMoto">Motorbike</option>
+                                <option value="walking">Walking</option>
+                                <option value="cycling">Cycling</option>
+                                <option value="driving">Driving</option>
+                                <option value="motorbike">Motorbike</option>
                             </select>
                         </div>
-                        <button type="button" id="routeVoiceBtn" class="btn-icon" aria-label="Voice route command" title="Speak a journey">
+                        <button type="button" id="routeVoiceBtn" class="btn-icon route-voice-btn" aria-label="Voice route command" title="Speak a journey">
                             <i class="fas fa-microphone" aria-hidden="true"></i>
                         </button>
                         <button type="button" id="routeStartBtn" class="route-submit-btn" aria-label="Plan route">
@@ -375,7 +461,7 @@
         </section>
 
         <!-- Weather Maps -->
-        <section class="maps-section" aria-label="Weather maps">
+        <section id="mapsSection" class="maps-section" aria-label="Weather maps">
             <div class="section-header">
                 <h2><i class="fas fa-map" aria-hidden="true"></i> <span data-translate="weatherMaps">Weather Maps</span></h2>
             </div>
